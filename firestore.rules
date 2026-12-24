@@ -559,7 +559,7 @@ service cloud.firestore {
             isMember()
             && (isAssignedMember(existing().assigneeId) || isAssignedToClient(existing().clientId))
             && incoming().assigneeId == existing().assigneeId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'waitingCustomer', 'priority', 'dueDate', 'notes', 'completedAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'updatedAt'])
           )
         );
 

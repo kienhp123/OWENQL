@@ -19,7 +19,17 @@ import {
   TemplateCycle,
   WorkflowStep,
 } from '../types';
-import { computeTaxTotals, formatDateVN, formatVND, getActualVsDueLabel, getTodayStr, TASK_STATUSES, WORKFLOW_PHASES } from '../utils/accounting';
+import {
+  computeTaxTotals,
+  formatDateVN,
+  formatVND,
+  getActualVsDueLabel,
+  getQuarterlySchedulePreview,
+  getTodayStr,
+  QUARTERLY_ACTIVE_MONTHS,
+  TASK_STATUSES,
+  WORKFLOW_PHASES,
+} from '../utils/accounting';
 
 interface ModalShellProps {
   title: string;
@@ -492,6 +502,7 @@ export const TaskModal: React.FC<{
     initial?.completedAt || (initial?.status === 'Hoàn thành' ? getTodayStr() : '')
   );
   const [waitingCustomer, setWaitingCustomer] = useState(Boolean(initial?.waitingCustomer));
+  const [dependsStr, setDependsStr] = useState((initial?.dependsOnSteps || []).join(', '));
   const [notes, setNotes] = useState(initial?.notes || '');
   const [saving, setSaving] = useState(false);
 
@@ -501,6 +512,16 @@ export const TaskModal: React.FC<{
   }, [status]);
 
   const actualHint = completedAt ? getActualVsDueLabel(completedAt, dueDate) : null;
+
+  const parseDependsSteps = (raw: string) =>
+    Array.from(
+      new Set(
+        raw
+          .split(',')
+          .map((x) => Number(x.trim()))
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 50)
+      )
+    ).slice(0, 5);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -519,7 +540,7 @@ export const TaskModal: React.FC<{
         priority,
         status,
         waitingCustomer,
-        dependsOnSteps: initial?.dependsOnSteps || [],
+        dependsOnSteps: parseDependsSteps(dependsStr),
         notes,
         completedAt: status === 'Hoàn thành' ? completedAt || getTodayStr() : completedAt,
       });
@@ -541,17 +562,21 @@ export const TaskModal: React.FC<{
           </div>
           <div>
             <label className={labelCls}>Kỳ (YYYY-MM)</label>
-            <input className={`${inputCls} font-mono`} disabled={Boolean(initial) && !isAdmin} value={periodKey} onChange={(e) => setPeriodKey(e.target.value)} required pattern="^\d{4}-(0[1-9]|1[0-2])$" />
+            <input className={`${inputCls} font-mono`} value={periodKey} onChange={(e) => setPeriodKey(e.target.value)} required pattern="^\d{4}-(0[1-9]|1[0-2])$" />
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
           <div>
             <label className={labelCls}>Bước số</label>
-            <input type="number" min={1} max={50} disabled={Boolean(initial) && !isAdmin} className={`${inputCls} font-mono`} value={stepOrder} onChange={(e) => setStepOrder(e.target.value)} />
+            <input type="number" min={1} max={50} className={`${inputCls} font-mono`} value={stepOrder} onChange={(e) => setStepOrder(e.target.value)} />
           </div>
-          <div className="sm:col-span-3">
+          <div>
+            <label className={labelCls}>Mã bước</label>
+            <input className={`${inputCls} font-mono`} value={taskCode} onChange={(e) => setTaskCode(e.target.value)} maxLength={40} placeholder="KT-01" />
+          </div>
+          <div className="sm:col-span-4">
             <label className={labelCls}>Tên đầu việc *</label>
-            <input className={inputCls} disabled={Boolean(initial) && !isAdmin} required value={title} onChange={(e) => setTitle(e.target.value)} maxLength={240} />
+            <input className={inputCls} required value={title} onChange={(e) => setTitle(e.target.value)} maxLength={240} />
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -594,6 +619,32 @@ export const TaskModal: React.FC<{
             />
             Gắn cờ Chờ khách hàng (thiếu chứng từ/sao kê)
           </label>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls}>Chu kỳ</label>
+            <input className={inputCls} value={cycleLabel} onChange={(e) => setCycleLabel(e.target.value)} maxLength={80} placeholder="Hàng tháng" />
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-medium text-slate-600">Phụ thuộc các bước (tùy chọn)</label>
+              {dependsStr.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setDependsStr('')}
+                  className="text-[11px] font-medium text-blue-700 hover:text-blue-800 cursor-pointer"
+                >
+                  Bỏ phụ thuộc
+                </button>
+              )}
+            </div>
+            <input
+              className={`${inputCls} font-mono`}
+              value={dependsStr}
+              onChange={(e) => setDependsStr(e.target.value)}
+              placeholder="VD: 1, 2 (để trống nếu không phụ thuộc)"
+            />
+          </div>
         </div>
         <div
           className={`rounded-lg border p-3.5 ${
@@ -979,16 +1030,65 @@ export const TemplateModal: React.FC<{
   const [notes, setNotes] = useState(initial?.notes || '');
   const [saving, setSaving] = useState(false);
 
+  const parseNums = (s: string) =>
+    s
+      .split(',')
+      .map((x) => Number(x.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 1);
+
+  const handleCycleChange = (nextCycle: TemplateCycle) => {
+    setCycle(nextCycle);
+    if (nextCycle === 'quarterly_only') {
+      if (!activeMonthsStr.trim()) setActiveMonthsStr('1,4,7,10');
+      if (dueMonthOffset === '1' && !activeMonthsStr.includes('3')) {
+        setDueMonthOffset('0');
+      }
+      if (
+        !cycleLabel.trim() ||
+        cycleLabel === 'Hàng tháng' ||
+        cycleLabel === 'Hàng tháng (chỉ DN khai tháng)'
+      ) {
+        setCycleLabel('Theo quý (T1, T4, T7, T10)');
+      }
+      if (!initial && dueDay === '20') setDueDay('25');
+    } else if (nextCycle === 'monthly_only') {
+      if (cycleLabel.startsWith('Theo quý') || cycleLabel === 'Hàng tháng') {
+        setCycleLabel('Hàng tháng (chỉ DN khai tháng)');
+      }
+    } else {
+      if (cycleLabel.startsWith('Theo quý') || cycleLabel.includes('chỉ DN khai tháng')) {
+        setCycleLabel('Hàng tháng');
+      }
+    }
+  };
+
+  const parsedActiveMonths = parseNums(activeMonthsStr).filter((m) => m <= 12);
+  const effectiveQuarterlyMonths =
+    parsedActiveMonths.length > 0 ? parsedActiveMonths : QUARTERLY_ACTIVE_MONTHS;
+  const quarterlyOffsetNum = dueMonthOffset === '0' ? 0 : 1;
+  const quarterlyDueDayNum = Math.min(31, Math.max(1, Number(dueDay) || 25));
+  const quarterlyPreview =
+    cycle === 'quarterly_only'
+      ? getQuarterlySchedulePreview(
+          effectiveQuarterlyMonths,
+          quarterlyOffsetNum,
+          quarterlyDueDayNum
+        )
+      : null;
+  const quarterlyMismatch =
+    cycle === 'quarterly_only' &&
+    quarterlyPreview !== null &&
+    !quarterlyPreview.targetMonths.every((m) => [1, 4, 7, 10].includes(m));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !code.trim()) return;
-    const parseNums = (s: string) =>
-      s
-        .split(',')
-        .map((x) => Number(x.trim()))
-        .filter((n) => Number.isFinite(n) && n >= 1);
     setSaving(true);
     try {
+      const savedActiveMonths =
+        cycle === 'quarterly_only' && parsedActiveMonths.length === 0
+          ? QUARTERLY_ACTIVE_MONTHS
+          : parsedActiveMonths;
       await onSave({
         stepOrder: Number(stepOrder) || 1,
         code,
@@ -997,7 +1097,7 @@ export const TemplateModal: React.FC<{
         cycleLabel,
         dueMonthOffset: dueMonthOffset === '0' ? 0 : 1,
         dueDay: Math.min(31, Math.max(1, Number(dueDay) || 5)),
-        activeMonths: parseNums(activeMonthsStr).filter((m) => m <= 12),
+        activeMonths: savedActiveMonths,
         dependsOnSteps: parseNums(dependsStr).slice(0, 5),
         notes,
       });
@@ -1021,7 +1121,7 @@ export const TemplateModal: React.FC<{
           </div>
           <div>
             <label className={labelCls}>Áp dụng cho</label>
-            <select className={inputCls} value={cycle} onChange={(e) => setCycle(e.target.value as TemplateCycle)}>
+            <select className={inputCls} value={cycle} onChange={(e) => handleCycleChange(e.target.value as TemplateCycle)}>
               <option value="monthly">Mọi DN (hàng tháng)</option>
               <option value="monthly_only">Chỉ DN khai tháng</option>
               <option value="quarterly_only">Chỉ DN khai quý</option>
@@ -1040,8 +1140,17 @@ export const TemplateModal: React.FC<{
           <div>
             <label className={labelCls}>Tháng hạn chót</label>
             <select className={inputCls} value={dueMonthOffset} onChange={(e) => setDueMonthOffset(e.target.value)}>
-              <option value="0">Trong tháng T</option>
-              <option value="1">Tháng T+1</option>
+              {cycle === 'quarterly_only' ? (
+                <>
+                  <option value="0">Đúng tháng bật (vd T1,4,7,10)</option>
+                  <option value="1">Tháng kế tiếp sau kỳ bật</option>
+                </>
+              ) : (
+                <>
+                  <option value="0">Trong tháng T</option>
+                  <option value="1">Tháng T+1</option>
+                </>
+              )}
             </select>
           </div>
           <div>
@@ -1049,10 +1158,53 @@ export const TemplateModal: React.FC<{
             <input type="number" min={1} max={31} className={`${inputCls} font-mono`} value={dueDay} onChange={(e) => setDueDay(e.target.value)} />
           </div>
         </div>
+        {cycle === 'quarterly_only' && (
+          <div className={`rounded-lg border p-3 space-y-2 text-xs ${quarterlyMismatch ? 'border-amber-200 bg-amber-50/70' : 'border-blue-200 bg-blue-50/50'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">Chuẩn theo quý:</span>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMonthsStr('1,4,7,10');
+                    setDueMonthOffset('0');
+                    setCycleLabel('Theo quý (T1, T4, T7, T10)');
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Đầu quý sau (1,4,7,10)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMonthsStr('3,6,9,12');
+                    setDueMonthOffset('1');
+                    setCycleLabel('Theo quý (T3, T6, T9, T12)');
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cuối quý (3,6,9,12 · T+1)
+                </button>
+              </div>
+            </div>
+            {quarterlyPreview && (
+              <p className="font-mono text-[11px] text-slate-700">
+                Hạn chót 4 quý dự kiến: <strong>{quarterlyPreview.dates.join(' · ')}</strong>
+              </p>
+            )}
+            {quarterlyMismatch && (
+              <p className="text-[11px] font-medium text-amber-800">
+                Lưu ý: Hạn nộp thuế quý chuẩn thường rơi vào T1, T4, T7, T10. Nếu bật T1,4,7,10 hãy chọn &quot;Đúng tháng bật&quot;.
+              </p>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className={labelCls}>Tháng bật (vd: 1,4,7,10)</label>
-            <input className={`${inputCls} font-mono`} value={activeMonthsStr} onChange={(e) => setActiveMonthsStr(e.target.value)} placeholder="Để trống = cả năm" />
+            <label className={labelCls}>
+              {cycle === 'quarterly_only' ? 'Tháng bật theo quý (vd: 1,4,7,10)' : 'Tháng bật (vd: 1,4,7,10)'}
+            </label>
+            <input className={`${inputCls} font-mono`} value={activeMonthsStr} onChange={(e) => setActiveMonthsStr(e.target.value)} placeholder={cycle === 'quarterly_only' ? 'Mặc định: 1,4,7,10' : 'Để trống = cả năm'} />
           </div>
           <div>
             <label className={labelCls}>Phụ thuộc bước (vd: 3,4)</label>

@@ -26,6 +26,7 @@ import {
 import {
   computeDueDate,
   computeTaxTotals,
+  computeTemplateDueDate,
   daysUntil,
   DEFAULT_ACCOUNTING_TEMPLATES,
   formatDateVN,
@@ -35,7 +36,6 @@ import {
   getActualVsDueLabel,
   getCurrentISOWeek,
   getISOWeekStartDate,
-  getMissingDependencies,
   getTodayStr,
   isTaskOverdue,
   pad2,
@@ -414,16 +414,21 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
 
   // Mini-Timeline milestones for periodKey
   const milestones = useMemo<TimelineMilestone[]>(() => {
+    const step7Tpl =
+      templates.find((t) => t.stepOrder === 7) || DEFAULT_ACCOUNTING_TEMPLATES[6];
     const groups = [
       { key: 'm1', label: 'Giục BH', steps: [1], offset: 0, day: 29 },
       { key: 'm2', label: 'Chứng từ & Lương', steps: [2, 3], offset: 1, day: 5 },
       { key: 'm3', label: 'Ngân hàng', steps: [4], offset: 1, day: 10 },
       { key: 'm4', label: 'Báo cáo tháng', steps: [5], offset: 1, day: 18 },
       { key: 'm5', label: 'Tờ khai / lỗ lãi', steps: [6], offset: 1, day: 20 },
-      { key: 'm6', label: 'GTGT quý', steps: [7], offset: 1, day: 25 },
+      { key: 'm6', label: 'GTGT quý', steps: [7], offset: 0, day: 25 },
     ];
     return groups.map((g) => {
-      const dueDate = computeDueDate(periodKey, g.offset, g.day);
+      const dueDate =
+        g.key === 'm6' && step7Tpl
+          ? computeTemplateDueDate(step7Tpl, periodKey)
+          : computeDueDate(periodKey, g.offset, g.day);
       const bucket = myPeriodTasks.filter(
         (t) => g.steps.includes(t.stepOrder) && t.status !== 'Không áp dụng'
       );
@@ -444,7 +449,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
         waiting,
       };
     });
-  }, [periodKey, myPeriodTasks, today]);
+  }, [periodKey, myPeriodTasks, today, templates]);
 
   // Where does "today" land along the 6 milestones?
   const todayMilestoneIdx = useMemo(() => {
@@ -474,8 +479,6 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
 
   const renderTaskRow = (task: AccountingTask, showDueHint = false) => {
     const client = clientMap.get(task.clientId);
-    const siblings = tasksByClientPeriod.get(`${task.clientId}__${task.periodKey}`) || [];
-    const missing = getMissingDependencies(task, siblings);
     const overdue = isTaskOverdue(task, today);
     const diff = daysUntil(task.dueDate, today);
     return (
@@ -519,11 +522,6 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               </>
             )}
           </div>
-          {missing.length > 0 && (
-            <p className="mt-0.5 text-[11px] text-amber-700">
-              Chờ bước {missing.join(' + ')}
-            </p>
-          )}
         </td>
         <td
           className={`py-3 px-3 font-mono text-xs tabular-nums whitespace-nowrap ${
@@ -1125,7 +1123,6 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                           );
                         }
                         const overdue = isTaskOverdue(task, today);
-                        const missing = getMissingDependencies(task, rowTasks);
                         return (
                           <td key={tpl.stepOrder} className="py-3 px-1 text-center whitespace-nowrap">
                             {canEditTasks ? (
@@ -1134,9 +1131,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                                 onChange={(e) =>
                                   onQuickStatusChange(task, e.target.value as TaskStatus)
                                 }
-                                title={`${tpl.stepOrder}. ${tpl.title} · Hạn ${formatDateVN(task.dueDate)}${
-                                  missing.length > 0 ? ` · Chờ bước ${missing.join('+')}` : ''
-                                }`}
+                                title={`${tpl.stepOrder}. ${tpl.title} · Hạn ${formatDateVN(task.dueDate)}`}
                                 className={`h-7 w-[60px] rounded border px-1 text-[11px] font-semibold focus:border-blue-600 focus:outline-none ${
                                   MATRIX_CELL_BG[task.status]
                                 } ${overdue ? 'ring-1 ring-red-400' : ''}`}
@@ -1155,11 +1150,6 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                               >
                                 {MATRIX_SHORT[task.status]}
                               </span>
-                            )}
-                            {missing.length > 0 && (
-                              <div className="mt-0.5 text-[10px] font-medium text-amber-700 leading-none">
-                                !B{missing.join(',')}
-                              </div>
                             )}
                           </td>
                         );

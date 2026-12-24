@@ -110,12 +110,12 @@ export const DEFAULT_ACCOUNTING_TEMPLATES: StandardTemplateSeed[] = [
     title: 'Nộp tờ khai GTGT quý',
     cycle: 'quarterly_only',
     cycleLabel: 'Theo quý (T1, T4, T7, T10)',
-    dueMonthOffset: 1,
+    dueMonthOffset: 0,
     dueDay: 25,
     activeMonths: [1, 4, 7, 10],
     dependsOnSteps: [],
     notes:
-      'Đặt sớm hơn hạn luật định (ngày 30/31) 5 ngày. Chỉ bật ở kỳ T1, T4, T7, T10 đối với DN khai quý; các tháng còn lại tự chuyển Không áp dụng.',
+      'Đặt sớm hơn hạn luật định cuối tháng đầu quý sau (30/31 T1, T4, T7, T10) 5 ngày. Chỉ bật ở kỳ T1, T4, T7, T10 đối với DN khai quý; các tháng còn lại tự chuyển Không áp dụng.',
   },
 ];
 
@@ -247,7 +247,7 @@ export const DEFAULT_WORKFLOW_STEPS: WorkflowStepSeed[] = [
     phase: 'Kê khai & Báo cáo',
     title: 'Lập & nộp tờ khai GTGT/TNCN quý (T1, T4, T7, T10)',
     roleLabel: 'Kế toán viên & Kế toán trưởng duyệt',
-    timing: 'Trước ngày 25 tháng T+1 (đầu quý sau)',
+    timing: 'Trước ngày 25 các tháng T1, T4, T7, T10 (đầu quý sau)',
     description:
       'Tổng hợp số liệu cả 3 tháng trong quý đối với doanh nghiệp khai thuế theo quý. Rà soát hóa đơn điều chỉnh/thay thế, trình duyệt nội bộ và nộp điện tử trước hạn luật định.',
     checklist: [
@@ -338,6 +338,54 @@ export function computeDueDate(
   return `${targetYear}-${pad2(targetMonth)}-${pad2(effectiveDay)}`;
 }
 
+export function computeTemplateDueDate(
+  template: Pick<TaskTemplate, 'cycle' | 'dueMonthOffset' | 'dueDay' | 'activeMonths'>,
+  periodKey: string
+): string {
+  if (template.cycle !== 'quarterly_only') {
+    return computeDueDate(periodKey, template.dueMonthOffset, template.dueDay);
+  }
+  const { year, month } = parsePeriodKey(periodKey);
+  const months = (
+    template.activeMonths && template.activeMonths.length > 0
+      ? template.activeMonths
+      : QUARTERLY_ACTIVE_MONTHS
+  )
+    .slice()
+    .sort((a, b) => a - b);
+
+  if (months.includes(month)) {
+    return computeDueDate(periodKey, template.dueMonthOffset, template.dueDay);
+  }
+
+  const nextInYear = months.find((m) => m > month);
+  const targetPeriod =
+    nextInYear !== undefined
+      ? `${year}-${pad2(nextInYear)}`
+      : `${year + 1}-${pad2(months[0] ?? 1)}`;
+  return computeDueDate(targetPeriod, template.dueMonthOffset, template.dueDay);
+}
+
+export function getQuarterlySchedulePreview(
+  activeMonths: number[],
+  dueMonthOffset: number,
+  dueDay: number,
+  year = new Date().getFullYear()
+): { dates: string[]; targetMonths: number[] } {
+  const months = (activeMonths.length > 0 ? activeMonths : QUARTERLY_ACTIVE_MONTHS)
+    .slice()
+    .sort((a, b) => a - b);
+  const dates: string[] = [];
+  const targetMonths: number[] = [];
+  for (const m of months) {
+    const due = computeDueDate(`${year}-${pad2(m)}`, dueMonthOffset, dueDay);
+    const [, mm, dd] = due.split('-');
+    dates.push(`${dd}/${mm}`);
+    targetMonths.push(Number(mm));
+  }
+  return { dates, targetMonths };
+}
+
 export function isTemplateActiveForClient(
   template: Pick<TaskTemplate, 'cycle' | 'activeMonths'>,
   taxCycle: TaxCycle,
@@ -365,15 +413,21 @@ export function getTaskRuleHint(
   template: Pick<TaskTemplate, 'dueMonthOffset' | 'dueDay' | 'cycle' | 'activeMonths'>,
   periodKey: string
 ): string {
-  const due = computeDueDate(periodKey, template.dueMonthOffset, template.dueDay);
+  const due = computeTemplateDueDate(template, periodKey);
   const [y, m, d] = due.split('-');
-  const offsetTag = template.dueMonthOffset === 0 ? 'tháng T' : 'tháng T+1';
   if (template.cycle === 'quarterly_only') {
-    const months = (template.activeMonths?.length ? template.activeMonths : QUARTERLY_ACTIVE_MONTHS)
-      .map((x) => `T${x}`)
-      .join(', ');
-    return `${d}/${m}/${y} (${offsetTag} · bật ${months})`;
+    const { month } = parsePeriodKey(periodKey);
+    const months = (
+      template.activeMonths?.length ? template.activeMonths : QUARTERLY_ACTIVE_MONTHS
+    )
+      .slice()
+      .sort((a, b) => a - b);
+    const isActive = months.includes(month);
+    return isActive
+      ? `${d}/${m}/${y} (theo quý · bật kỳ T${month})`
+      : `K.ÁD kỳ T${month} · Hạn quý tới: ${d}/${m}/${y}`;
   }
+  const offsetTag = template.dueMonthOffset === 0 ? 'tháng T' : 'tháng T+1';
   return `${d}/${m}/${y} (${offsetTag})`;
 }
 

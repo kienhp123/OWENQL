@@ -34,7 +34,6 @@ import {
   formatWeekRange,
   getCurrentISOWeek,
   getISOWeekStartDate,
-  getMissingDependencies,
   getTodayStr,
   INVOICE_STATUS_LABELS,
   isTaskOverdue,
@@ -106,7 +105,7 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
   );
   const canEdit = currentUser.role === 'admin' || currentUser.role === 'member';
 
-  const [riskFilter, setRiskFilter] = useState<'all' | 'overdue' | 'waiting' | 'blocked'>('all');
+  const [riskFilter, setRiskFilter] = useState<'all' | 'overdue' | 'waiting'>('all');
   const [focus, setFocus] = useState('');
   const [goals, setGoals] = useState('');
   const [blockers, setBlockers] = useState('');
@@ -137,17 +136,6 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
     return m;
   }, [members]);
 
-  const tasksByClientPeriod = useMemo(() => {
-    const map = new Map<string, AccountingTask[]>();
-    tasks.forEach((t) => {
-      const k = `${t.clientId}__${t.periodKey}`;
-      const list = map.get(k);
-      if (list) list.push(t);
-      else map.set(k, [t]);
-    });
-    return map;
-  }, [tasks]);
-
   const applicableTasks = useMemo(
     () => tasks.filter((t) => t.status !== 'Không áp dụng'),
     [tasks]
@@ -168,28 +156,32 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
     () => applicableTasks.filter((t) => t.status !== 'Hoàn thành'),
     [applicableTasks]
   );
+  const inProgressCount = useMemo(
+    () => openTasks.filter((t) => t.status === 'Đang thực hiện').length,
+    [openTasks]
+  );
+  const activeClientsCount = useMemo(
+    () => clients.filter((c) => c.status === 'active').length,
+    [clients]
+  );
 
   const riskItems = useMemo(() => {
     return openTasks
       .map((t) => {
-        const siblings = tasksByClientPeriod.get(`${t.clientId}__${t.periodKey}`) || [];
-        const missing = getMissingDependencies(t, siblings);
         const overdue = isTaskOverdue(t, today);
         const waiting = t.status === 'Chờ khách' || t.waitingCustomer;
-        return { task: t, missing, overdue, waiting, blocked: missing.length > 0 };
+        return { task: t, overdue, waiting };
       })
-      .filter((x) => x.overdue || x.waiting || x.blocked)
+      .filter((x) => x.overdue || x.waiting)
       .sort((a, b) => (a.task.dueDate || '9999').localeCompare(b.task.dueDate || '9999'));
-  }, [openTasks, tasksByClientPeriod, today]);
+  }, [openTasks, today]);
 
   const overdueCount = riskItems.filter((r) => r.overdue).length;
   const waitingCount = riskItems.filter((r) => r.waiting).length;
-  const blockedCount = riskItems.filter((r) => r.blocked).length;
 
   const visibleRisks = useMemo(() => {
     if (riskFilter === 'overdue') return riskItems.filter((r) => r.overdue);
     if (riskFilter === 'waiting') return riskItems.filter((r) => r.waiting);
-    if (riskFilter === 'blocked') return riskItems.filter((r) => r.blocked);
     return riskItems;
   }, [riskItems, riskFilter]);
 
@@ -385,12 +377,12 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
           </p>
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Bị chặn phụ thuộc</p>
+          <p className="text-xs font-medium text-slate-500">Đầu việc đang mở</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {blockedCount}
+            {openTasks.length}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Chờ bước 2 (sao kê) hoặc 3+4
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {inProgressCount} đang thực hiện · {activeClientsCount} DN hoạt động
           </p>
         </div>
         <div className="p-4 sm:p-5">
@@ -501,12 +493,11 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
                 { id: 'all', label: 'Tất cả' },
                 { id: 'overdue', label: `Quá hạn (${overdueCount})` },
                 { id: 'waiting', label: `Chờ khách (${waitingCount})` },
-                { id: 'blocked', label: `Bị chặn (${blockedCount})` },
               ].map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setRiskFilter(item.id as 'all' | 'overdue' | 'waiting' | 'blocked')}
+                  onClick={() => setRiskFilter(item.id as 'all' | 'overdue' | 'waiting')}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
                     riskFilter === item.id
                       ? 'bg-white text-slate-900 shadow-sm'
@@ -534,7 +525,7 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {visibleRisks.slice(0, 12).map(({ task, missing, overdue, waiting }) => {
+                  {visibleRisks.slice(0, 12).map(({ task, overdue, waiting }) => {
                     const client = clientMap.get(task.clientId);
                     const member = memberMap.get(task.assigneeId);
                     return (
@@ -558,11 +549,6 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
                             {waiting && (
                               <span className="inline-flex items-center gap-0.5 text-amber-700 font-medium">
                                 · <Flag className="h-2.5 w-2.5" /> Chờ khách
-                              </span>
-                            )}
-                            {missing.length > 0 && (
-                              <span className="text-amber-700">
-                                · Chờ bước {missing.join('+')}
                               </span>
                             )}
                           </div>

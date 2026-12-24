@@ -26,7 +26,6 @@ import {
   formatPeriodLabel,
   formatVND,
   getActualVsDueLabel,
-  getMissingDependencies,
   INVOICE_STATUS_LABELS,
   isTaskOverdue,
   TASK_STATUSES,
@@ -334,7 +333,6 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {clientPeriodTasks.map((task) => {
-                    const missing = getMissingDependencies(task, clientPeriodTasks);
                     const overdue = isTaskOverdue(task);
                     const isNa = task.status === 'Không áp dụng';
                     return (
@@ -350,11 +348,6 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                           >
                             {task.stepOrder}. {task.title}
                           </button>
-                          {missing.length > 0 && (
-                            <p className="mt-0.5 text-xs text-amber-700">
-                              Chờ hoàn thành bước {missing.join(' + ')}
-                            </p>
-                          )}
                           {task.stepOrder === 2 && overdue && task.status !== 'Hoàn thành' && (
                             <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-amber-700">
                               <Flag className="h-3 w-3" />
@@ -570,7 +563,6 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                     <div className="p-2.5 space-y-2.5">
                       {colTasks.map((task) => {
                         const overdue = isTaskOverdue(task);
-                        const missing = getMissingDependencies(task, clientPeriodTasks);
                         const isDragging = dragTaskId === task.id;
                         const completedLate = Boolean(
                           task.completedAt && task.dueDate && task.completedAt > task.dueDate
@@ -623,12 +615,6 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                               <p className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800">
                                 <Flag className="h-3 w-3 shrink-0" />
                                 Chờ khách gửi chứng từ
-                              </p>
-                            )}
-
-                            {missing.length > 0 && (
-                              <p className="text-[11px] text-amber-700">
-                                Chờ bước {missing.join(' + ')}
                               </p>
                             )}
 

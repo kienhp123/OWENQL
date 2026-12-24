@@ -10,7 +10,9 @@ import {
 import {
   DEFAULT_ACCOUNTING_TEMPLATES,
   formatWeekRange,
+  getQuarterlySchedulePreview,
   getTaskRuleHint,
+  QUARTERLY_ACTIVE_MONTHS,
   shiftISOWeek,
 } from '../utils/accounting';
 
@@ -304,7 +306,19 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     {tpl.cycleLabel}
                   </td>
                   <td className="py-3.5 px-3 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                    {getTaskRuleHint(tpl, periodKey)}
+                    <div>{getTaskRuleHint(tpl, periodKey)}</div>
+                    {tpl.cycle === 'quarterly_only' && (
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        4 kỳ:{' '}
+                        {
+                          getQuarterlySchedulePreview(
+                            tpl.activeMonths?.length ? tpl.activeMonths : QUARTERLY_ACTIVE_MONTHS,
+                            tpl.dueMonthOffset,
+                            tpl.dueDay
+                          ).dates.join(' · ')
+                        }
+                      </div>
+                    )}
                   </td>
                   <td className="py-3.5 pl-3 pr-5 text-xs text-slate-600 max-w-md">
                     {tpl.notes}

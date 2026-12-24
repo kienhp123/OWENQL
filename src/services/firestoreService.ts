@@ -36,7 +36,7 @@ import {
   WorkflowStep,
 } from '../types';
 import {
-  computeDueDate,
+  computeTemplateDueDate,
   DEFAULT_ACCOUNTING_TEMPLATES,
   DEFAULT_WORKFLOW_STEPS,
   getTodayStr,
@@ -1107,6 +1107,12 @@ export async function saveTask(
     const waitingCustomer = payload.status === 'Chờ khách' ? true : Boolean(payload.waitingCustomer);
     if (id) {
       const updatePayload: Record<string, unknown> = {
+        periodKey: payload.periodKey,
+        stepOrder: clampNum(payload.stepOrder, 1, 50),
+        taskCode: clampStr(payload.taskCode, 40),
+        title: clampStr(payload.title, 240),
+        cycleLabel: clampStr(payload.cycleLabel, 80),
+        dependsOnSteps: (payload.dependsOnSteps || []).slice(0, 5),
         status: payload.status,
         waitingCustomer,
         priority: payload.priority,
@@ -1117,12 +1123,6 @@ export async function saveTask(
       };
       if (isAdmin) {
         updatePayload.assigneeId = clampStr(payload.assigneeId, 128);
-        updatePayload.periodKey = payload.periodKey;
-        updatePayload.stepOrder = clampNum(payload.stepOrder, 1, 50);
-        updatePayload.taskCode = clampStr(payload.taskCode, 40);
-        updatePayload.title = clampStr(payload.title, 240);
-        updatePayload.cycleLabel = clampStr(payload.cycleLabel, 80);
-        updatePayload.dependsOnSteps = (payload.dependsOnSteps || []).slice(0, 5);
       }
       await updateDoc(doc(db, 'tasks', id), updatePayload);
     } else {
@@ -1493,7 +1493,7 @@ export async function generatePeriodTasksForClients(
 
   for (const { client, tpl, taskId } of toCreate) {
     const active = isTemplateActiveForClient(tpl, client.taxCycle, periodKey);
-    const dueDate = computeDueDate(periodKey, tpl.dueMonthOffset, tpl.dueDay);
+    const dueDate = computeTemplateDueDate(tpl, periodKey);
 
     batch.set(doc(db, 'tasks', taskId), {
       clientId: client.id,

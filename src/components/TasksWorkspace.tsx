@@ -20,7 +20,6 @@ import {
   exportToCsv,
   formatDateVN,
   formatPeriodLabel,
-  getMissingDependencies,
   isTaskOverdue,
   TASK_STATUS_BG,
   TASK_STATUS_STYLE,
@@ -307,7 +306,6 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             );
                           }
                           const overdue = isTaskOverdue(task);
-                          const missing = getMissingDependencies(task, cTasks);
                           return (
                             <td key={tpl.stepOrder} className="py-2.5 px-2 text-center align-middle">
                               <button
@@ -318,7 +316,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                                   task.status === 'Hoàn thành' && task.completedAt
                                     ? ` · Thực tế ${formatDateVN(task.completedAt)}`
                                     : ''
-                                }${missing.length > 0 ? ` · Chờ bước ${missing.join('+')}` : ''}`}
+                                }`}
                               >
                                 <div className="font-semibold whitespace-nowrap flex items-center justify-center gap-1">
                                   {task.status === 'Chờ khách' && (
@@ -407,8 +405,6 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                   {items.map((task) => {
                     const client = clientMap.get(task.clientId);
                     const overdue = isTaskOverdue(task);
-                    const siblingTasks = periodTasks.filter((x) => x.clientId === task.clientId);
-                    const missing = getMissingDependencies(task, siblingTasks);
                     const isDragging = dragTaskId === task.id;
                     return (
                       <div
@@ -446,11 +442,6 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             {task.stepOrder}. {task.title}
                           </p>
                         </button>
-                        {missing.length > 0 && (
-                          <p className="text-[11px] text-amber-700">
-                            Phụ thuộc bước {missing.join(' + ')}
-                          </p>
-                        )}
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
                           <div className="flex flex-col leading-tight min-w-0">
                             <span
