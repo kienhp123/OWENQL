@@ -695,6 +695,7 @@ function AppShell() {
               onSeedDemo={handleSeedDemo}
               onBulkGeneratePeriod={() => handleBulkGeneratePeriod()}
               onQuickStatusChange={handleQuickStatusChange}
+              onEditTask={(task) => setTaskModal({ open: true, editing: task })}
               onNavigate={handleNavigate}
               onOpenClientModal={() => setClientModal({ open: true, editing: null })}
             />

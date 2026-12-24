@@ -49,6 +49,7 @@ interface DashboardViewProps {
   onSeedDemo: () => void;
   onBulkGeneratePeriod: () => void;
   onQuickStatusChange: (task: AccountingTask, status: TaskStatus) => void;
+  onEditTask?: (task: AccountingTask) => void;
   onNavigate: (section: NavSection, clientId?: string | null) => void;
   onOpenClientModal: () => void;
 }
@@ -68,10 +69,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSeedDemo,
   onBulkGeneratePeriod,
   onQuickStatusChange,
+  onEditTask,
   onNavigate,
   onOpenClientModal,
 }) => {
   const [attentionFilter, setAttentionFilter] = useState<'all' | 'overdue' | 'waiting'>('all');
+  const [attentionPeriodFilter, setAttentionPeriodFilter] = useState<string>('all');
+  const [showAllAttention, setShowAllAttention] = useState(false);
   const canEdit = userRole === 'admin' || userRole === 'member';
   const isCurrentPeriod = periodKey === getCurrentPeriodKey();
 
@@ -114,6 +118,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [tasks, prevPeriodKey]);
 
+  const allApplicableTasks = useMemo(
+    () => tasks.filter((t) => t.status !== 'Không áp dụng'),
+    [tasks]
+  );
+
+  const allOverdueTasks = useMemo(
+    () =>
+      allApplicableTasks
+        .filter((t) => isTaskOverdue(t))
+        .sort(
+          (a, b) =>
+            (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+            a.periodKey.localeCompare(b.periodKey)
+        ),
+    [allApplicableTasks]
+  );
+
+  const allWaitingTasks = useMemo(
+    () =>
+      allApplicableTasks
+        .filter((t) => t.status !== 'Hoàn thành' && (t.status === 'Chờ khách' || t.waitingCustomer))
+        .sort(
+          (a, b) =>
+            (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+            a.periodKey.localeCompare(b.periodKey)
+        ),
+    [allApplicableTasks]
+  );
+
+  const overdueInSelectedPeriod = useMemo(
+    () => allOverdueTasks.filter((t) => t.periodKey === periodKey).length,
+    [allOverdueTasks, periodKey]
+  );
+  const overdueOtherPeriods = allOverdueTasks.length - overdueInSelectedPeriod;
+
+  const overdueByPeriod = useMemo(() => {
+    const map = new Map<string, number>();
+    allOverdueTasks.forEach((t) => {
+      map.set(t.periodKey, (map.get(t.periodKey) || 0) + 1);
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([pk, count]) => ({ periodKey: pk, count }));
+  }, [allOverdueTasks]);
+
   const waitingCustomerTasks = useMemo(
     () => applicableTasks.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer),
     [applicableTasks]
@@ -123,24 +172,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [applicableTasks]
   );
 
-  const attentionList = useMemo(() => {
+  const allAttentionList = useMemo(() => {
     const seen = new Set<string>();
     const combined: AccountingTask[] = [];
-    for (const t of [...overdueTasks, ...waitingCustomerTasks]) {
+    for (const t of [...allOverdueTasks, ...allWaitingTasks]) {
       if (!seen.has(t.id)) {
         seen.add(t.id);
         combined.push(t);
       }
     }
-    combined.sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
-    if (attentionFilter === 'overdue') {
-      return combined.filter((t) => isTaskOverdue(t));
-    }
-    if (attentionFilter === 'waiting') {
-      return combined.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer);
-    }
+    combined.sort(
+      (a, b) =>
+        (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+        a.periodKey.localeCompare(b.periodKey) ||
+        a.stepOrder - b.stepOrder
+    );
     return combined;
-  }, [overdueTasks, waitingCustomerTasks, attentionFilter]);
+  }, [allOverdueTasks, allWaitingTasks]);
 
   const periodTax = useMemo(
     () => taxRecords.filter((r) => r.periodKey === periodKey),
@@ -230,7 +278,43 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return m;
   }, [members]);
 
-  // Compact monthly staff performance snapshot (distinct from weekly GeneralPlanView)
+  const overdueCycleStats = useMemo(() => {
+    let monthly = 0;
+    let quarterly = 0;
+    allOverdueTasks.forEach((t) => {
+      const cl = clientMap.get(t.clientId);
+      const isQ = t.cycleLabel.toLowerCase().includes('quý') || cl?.taxCycle === 'quarterly';
+      if (isQ) quarterly += 1;
+      else monthly += 1;
+    });
+    return { monthly, quarterly };
+  }, [allOverdueTasks, clientMap]);
+
+  const attentionList = useMemo(() => {
+    return allAttentionList.filter((t) => {
+      if (attentionFilter === 'overdue' && !isTaskOverdue(t)) return false;
+      if (
+        attentionFilter === 'waiting' &&
+        !(t.status === 'Chờ khách' || t.waitingCustomer)
+      ) {
+        return false;
+      }
+      if (attentionPeriodFilter === 'monthly') {
+        const cl = clientMap.get(t.clientId);
+        const isQ = t.cycleLabel.toLowerCase().includes('quý') || cl?.taxCycle === 'quarterly';
+        if (isQ) return false;
+      } else if (attentionPeriodFilter === 'quarterly') {
+        const cl = clientMap.get(t.clientId);
+        const isQ = t.cycleLabel.toLowerCase().includes('quý') || cl?.taxCycle === 'quarterly';
+        if (!isQ) return false;
+      } else if (attentionPeriodFilter !== 'all' && t.periodKey !== attentionPeriodFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [allAttentionList, attentionFilter, attentionPeriodFilter, clientMap]);
+
+  // Compact monthly staff performance snapshot (with all-period overdue & waiting)
   const staffSummary = useMemo(() => {
     return members.map((mb) => {
       const assignedClients = activeClients.filter((c) => c.assigneeId === mb.id);
@@ -239,10 +323,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         if (!t.assigneeId) return clientMap.get(t.clientId)?.assigneeId === mb.id;
         return false;
       });
+      const mbAllTasks = allApplicableTasks.filter((t) => {
+        if (t.assigneeId === mb.id) return true;
+        if (!t.assigneeId) return clientMap.get(t.clientId)?.assigneeId === mb.id;
+        return false;
+      });
       const done = mbTasks.filter((t) => t.status === 'Hoàn thành').length;
-      const overdue = mbTasks.filter((t) => isTaskOverdue(t)).length;
-      const waiting = mbTasks.filter(
-        (t) => t.status === 'Chờ khách' || t.waitingCustomer
+      const overdue = mbAllTasks.filter((t) => isTaskOverdue(t)).length;
+      const waiting = mbAllTasks.filter(
+        (t) => t.status !== 'Hoàn thành' && (t.status === 'Chờ khách' || t.waitingCustomer)
       ).length;
       const missingTax = assignedClients.filter((c) => !taxClientIds.has(c.id)).length;
       const pct = mbTasks.length > 0 ? Math.round((done / mbTasks.length) * 100) : 0;
@@ -257,7 +346,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         missingTax,
       };
     });
-  }, [members, activeClients, applicableTasks, clientMap, taxClientIds]);
+  }, [members, activeClients, applicableTasks, allApplicableTasks, clientMap, taxClientIds]);
 
   if (clients.length === 0) {
     return (
@@ -393,17 +482,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigate('tasks', null)}
+          onClick={() => {
+            setAttentionFilter('overdue');
+            document
+              .getElementById('overview-overdue-section')
+              ?.scrollIntoView({ behavior: 'smooth' });
+          }}
           className="p-5 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
         >
-          <p className="text-xs font-medium text-slate-500">Quá hạn / Chờ khách</p>
+          <p className="text-xs font-medium text-slate-500">Quá hạn mọi kỳ / Chờ khách</p>
           <p className="mt-2 font-mono text-2xl font-semibold text-red-600 tabular-nums">
-            {overdueTasks.length}
+            {allOverdueTasks.length}
             <span className="text-slate-300 font-normal mx-1.5">/</span>
-            <span className="text-amber-700">{waitingCustomerTasks.length}</span>
+            <span className="text-amber-700">{allWaitingTasks.length}</span>
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Việc trễ hạn · Cờ chờ chứng từ
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {allOverdueTasks.length > 0
+              ? `Kỳ ${periodKey.slice(5)}/${periodKey.slice(0, 4)}: ${overdueInSelectedPeriod} · Kỳ khác: ${overdueOtherPeriods}`
+              : 'Không có việc trễ hạn ở mọi chu kỳ'}
           </p>
         </button>
 
@@ -421,6 +517,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </button>
       </div>
+
+      {allOverdueTasks.length > 0 && (
+        <div className="rounded-xl border border-red-200 bg-red-50/60 px-4 py-3 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-2.5 text-xs text-red-900">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">
+                Có {allOverdueTasks.length} công việc quá hạn trên {overdueByPeriod.length} kỳ
+              </span>
+              <span className="text-red-800">
+                {' '}
+                ({overdueCycleStats.monthly} khai tháng · {overdueCycleStats.quarterly} khai quý).
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {overdueByPeriod.map(({ periodKey: pk, count }) => (
+              <button
+                key={pk}
+                type="button"
+                onClick={() => {
+                  setAttentionFilter('overdue');
+                  setAttentionPeriodFilter(pk);
+                  document
+                    .getElementById('overview-overdue-section')
+                    ?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="rounded-md border border-red-200 bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-red-700 hover:bg-red-100/70 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Kỳ {pk.slice(5)}/{pk.slice(0, 4)}: {count}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Main Split: 7-step cycle progress + Tax summary */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
@@ -702,7 +833,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <th className="py-2.5 pl-5 pr-3">Kế toán viên</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">DN phụ trách</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">Tiến độ kỳ T</th>
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Quá hạn / Chờ</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Quá hạn (mọi kỳ) / Chờ</th>
                   <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">Thuế chưa nhập</th>
                 </tr>
               </thead>
@@ -759,118 +890,228 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Bottom Row: Attention Tasks (Waiting Customer / Overdue) with filter & quick status */}
-      <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 px-5 py-4">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Đầu việc cần ưu tiên xử lý ({overdueTasks.length + waitingCustomerTasks.length > 0 ? 'Chờ khách / Quá hạn' : 'Ổn định'})
-            </h2>
+      {/* Bottom Row: All-Cycle Overdue & Waiting Customer Tasks */}
+      <section
+        id="overview-overdue-section"
+        className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+      >
+        <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Công việc quá hạn mọi chu kỳ &amp; Chờ khách
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  {allOverdueTasks.length > 0
+                    ? `${allOverdueTasks.length} việc quá hạn trên ${overdueByPeriod.length} kỳ (${overdueCycleStats.monthly} khai tháng · ${overdueCycleStats.quarterly} khai quý) · ${allWaitingTasks.length} chờ khách`
+                    : `${allWaitingTasks.length} việc đang chờ khách · Không có việc quá hạn`}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                {[
+                  { id: 'all', label: `Tất cả (${allAttentionList.length})` },
+                  { id: 'overdue', label: `Quá hạn (${allOverdueTasks.length})` },
+                  { id: 'waiting', label: `Chờ khách (${allWaitingTasks.length})` },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setAttentionFilter(item.id as 'all' | 'overdue' | 'waiting')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                      attentionFilter === item.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('tasks', null)}
+                className="text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
+              >
+                Xem ma trận
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-              {[
-                { id: 'all', label: 'Tất cả' },
-                { id: 'overdue', label: `Quá hạn (${overdueTasks.length})` },
-                { id: 'waiting', label: `Chờ khách (${waitingCustomerTasks.length})` },
-              ].map((item) => (
+
+          {(overdueByPeriod.length > 0 || overdueCycleStats.quarterly > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setAttentionPeriodFilter('all')}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                  attentionPeriodFilter === 'all'
+                    ? 'border-blue-600 bg-blue-50 text-blue-800 font-semibold'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Mọi chu kỳ
+              </button>
+              {overdueCycleStats.monthly > 0 && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setAttentionFilter(item.id as 'all' | 'overdue' | 'waiting')}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                    attentionFilter === item.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                  onClick={() => setAttentionPeriodFilter('monthly')}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                    attentionPeriodFilter === 'monthly'
+                      ? 'border-blue-600 bg-blue-50 text-blue-800 font-semibold'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  {item.label}
+                  Khai tháng ({overdueCycleStats.monthly} trễ)
+                </button>
+              )}
+              {overdueCycleStats.quarterly > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAttentionPeriodFilter('quarterly')}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                    attentionPeriodFilter === 'quarterly'
+                      ? 'border-blue-600 bg-blue-50 text-blue-800 font-semibold'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  Khai quý ({overdueCycleStats.quarterly} trễ)
+                </button>
+              )}
+              {overdueByPeriod.map(({ periodKey: pk, count }) => (
+                <button
+                  key={pk}
+                  type="button"
+                  onClick={() => setAttentionPeriodFilter(pk)}
+                  className={`rounded-md border px-2.5 py-1 font-mono text-[11px] font-medium cursor-pointer transition-colors ${
+                    attentionPeriodFilter === pk
+                      ? 'border-red-500 bg-red-50 text-red-800 font-semibold'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {pk.slice(5)}/{pk.slice(0, 4)} ({count})
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('tasks', null)}
-              className="text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
-            >
-              Xem tất cả
-            </button>
-          </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">
           {attentionList.length === 0 ? (
             <p className="px-5 py-8 text-center text-sm text-slate-500">
-              Không có đầu việc nào thuộc nhóm đang lọc trong {formatPeriodLabel(periodKey)}.
+              Không có đầu việc quá hạn hay chờ khách thuộc nhóm đang lọc.
             </p>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
-                  <th className="py-2.5 pl-5 pr-3">Doanh nghiệp</th>
-                  <th className="py-2.5 px-3">Đầu việc</th>
-                  <th className="py-2.5 px-3">Phụ trách</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Hạn chót</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {attentionList.slice(0, 8).map((task) => {
-                  const client = clientMap.get(task.clientId);
-                  const member = memberMap.get(task.assigneeId);
-                  const overdue = isTaskOverdue(task);
-                  return (
-                    <tr key={task.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 pl-5 pr-3">
-                        <button
-                          type="button"
-                          onClick={() => onNavigate('clients', task.clientId)}
-                          className="font-medium text-slate-900 hover:text-blue-700 text-left cursor-pointer"
-                        >
-                          {client?.name || 'Doanh nghiệp'}
-                        </button>
-                      </td>
-                      <td className="py-3 px-3 text-slate-700">
-                        {task.stepOrder}. {task.title}
-                      </td>
-                      <td className="py-3 px-3 text-xs text-slate-600">
-                        {member?.name || 'Chưa phân công'}
-                      </td>
-                      <td
-                        className={`py-3 px-3 font-mono text-xs tabular-nums whitespace-nowrap ${
-                          overdue ? 'font-semibold text-red-600' : 'text-slate-600'
-                        }`}
-                      >
-                        {formatDateVN(task.dueDate)}
-                        {overdue ? ' · Trễ hạn' : ''}
-                      </td>
-                      <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
-                        {canEdit ? (
-                          <select
-                            value={task.status}
-                            onChange={(e) =>
-                              onQuickStatusChange(task, e.target.value as TaskStatus)
-                            }
-                            className={`h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+            <>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
+                    <th className="py-2.5 pl-5 pr-3">Doanh nghiệp</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Kỳ / Chu kỳ</th>
+                    <th className="py-2.5 px-3">Đầu việc</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Phụ trách</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Hạn chót</th>
+                    <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(showAllAttention ? attentionList : attentionList.slice(0, 12)).map((task) => {
+                    const client = clientMap.get(task.clientId);
+                    const member = memberMap.get(task.assigneeId);
+                    const overdue = isTaskOverdue(task);
+                    const diff = daysUntil(task.dueDate);
+                    return (
+                      <tr key={task.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 pl-5 pr-3">
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('clients', task.clientId)}
+                            className="font-medium text-slate-900 hover:text-blue-700 text-left cursor-pointer block"
                           >
-                            {TASK_STATUSES.map((st) => (
-                              <option key={st} value={st} className="text-slate-900">
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
-                            {task.status}
+                            {client?.name || 'Doanh nghiệp'}
+                          </button>
+                          <span className="text-[11px] text-slate-400">
+                            {client?.taxCycle === 'quarterly' ? 'Khai quý' : 'Khai tháng'}
                           </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="font-mono text-xs font-semibold text-slate-800 block">
+                            {task.periodKey.slice(5)}/{task.periodKey.slice(0, 4)}
+                          </span>
+                          <span className="text-[11px] text-slate-500">{task.cycleLabel}</span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-700">
+                          {onEditTask ? (
+                            <button
+                              type="button"
+                              onClick={() => onEditTask(task)}
+                              className="text-left font-medium text-slate-900 hover:text-blue-700 cursor-pointer"
+                            >
+                              {task.stepOrder}. {task.title}
+                            </button>
+                          ) : (
+                            <span>
+                              {task.stepOrder}. {task.title}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-600 whitespace-nowrap">
+                          {member?.name || 'Chưa phân công'}
+                        </td>
+                        <td
+                          className={`py-3 px-3 font-mono text-xs tabular-nums whitespace-nowrap ${
+                            overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+                          }`}
+                        >
+                          <div>{formatDateVN(task.dueDate)}</div>
+                          {overdue && diff !== null && diff < 0 && (
+                            <div className="text-[11px] font-semibold text-red-600">
+                              Trễ {Math.abs(diff)} ngày
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                          {canEdit ? (
+                            <select
+                              value={task.status}
+                              onChange={(e) =>
+                                onQuickStatusChange(task, e.target.value as TaskStatus)
+                              }
+                              className={`h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                            >
+                              {TASK_STATUSES.map((st) => (
+                                <option key={st} value={st} className="text-slate-900">
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                              {task.status}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {attentionList.length > 12 && (
+                <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-2.5 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllAttention((v) => !v)}
+                    className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                  >
+                    {showAllAttention
+                      ? 'Thu gọn danh sách'
+                      : `Xem toàn bộ ${attentionList.length} đầu việc quá hạn / chờ khách`}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </section>
