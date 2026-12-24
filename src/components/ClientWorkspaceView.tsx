@@ -323,6 +323,17 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                               {task.status}
                             </span>
                           )}
+                          {task.status === 'Hoàn thành' && task.completedAt && (
+                            <div
+                              className={`mt-1 font-mono text-[11px] tabular-nums ${
+                                task.dueDate && task.completedAt > task.dueDate
+                                  ? 'text-red-600 font-medium'
+                                  : 'text-emerald-700'
+                              }`}
+                            >
+                              Thực tế: {formatDateVN(task.completedAt)}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -557,15 +568,24 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                         </td>
                         <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <div className="text-slate-700">{formatVND(tx.vatEstimated)}</div>
-                          <div className="text-emerald-700">{formatVND(tx.vatPaid)}</div>
+                          <div className="text-emerald-700">
+                            {formatVND(tx.vatPaid)}
+                            {tx.vatPaidDate ? ` (${formatDateVN(tx.vatPaidDate).slice(0, 5)})` : ''}
+                          </div>
                         </td>
                         <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <div className="text-slate-700">{formatVND(tx.pitEstimated)}</div>
-                          <div className="text-emerald-700">{formatVND(tx.pitPaid)}</div>
+                          <div className="text-emerald-700">
+                            {formatVND(tx.pitPaid)}
+                            {tx.pitPaidDate ? ` (${formatDateVN(tx.pitPaidDate).slice(0, 5)})` : ''}
+                          </div>
                         </td>
                         <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <div className="text-slate-700">{formatVND(tx.citEstimated)}</div>
-                          <div className="text-emerald-700">{formatVND(tx.citPaid)}</div>
+                          <div className="text-emerald-700">
+                            {formatVND(tx.citPaid)}
+                            {tx.citPaidDate ? ` (${formatDateVN(tx.citPaidDate).slice(0, 5)})` : ''}
+                          </div>
                         </td>
                         <td className="py-3.5 pl-3 pr-5 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
                           <span

@@ -29,6 +29,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   'general-plan': 'Kế hoạch chung',
   'personal-plan': 'Kế hoạch cá nhân',
   catalog: 'Mẫu việc chuẩn',
+  workflow: 'Quy trình làm việc',
   team: 'Nhân sự',
   accounts: 'Tài khoản truy cập',
 };
@@ -67,12 +68,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       activeSection !== 'billing' &&
       activeSection !== 'team' &&
       activeSection !== 'accounts' &&
-      activeSection !== 'catalog');
+      activeSection !== 'catalog' &&
+      activeSection !== 'workflow');
 
   const showPrimaryBtn =
     canCreate &&
     activeSection !== 'general-plan' &&
     activeSection !== 'personal-plan' &&
+    activeSection !== 'workflow' &&
     activeSection !== 'accounts';
 
   const primaryLabel =

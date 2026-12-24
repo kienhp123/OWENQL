@@ -15,6 +15,7 @@ import {
   TaskTemplate,
   TaxRecord,
   WeeklyPlan,
+  WorkflowStep,
 } from './types';
 import {
   ensureUserAccount,
@@ -29,6 +30,7 @@ import {
   removeTask,
   removeTaskTemplate,
   removeTaxRecord,
+  removeWorkflowStep,
   saveAccountInvite,
   saveClient,
   saveContract,
@@ -38,8 +40,10 @@ import {
   saveTaskTemplate,
   saveTaxRecord,
   saveWeeklyPlan,
+  saveWorkflowStep,
   seedAccountingDemoData,
   seedDefaultTaskTemplates,
+  seedDefaultWorkflowSteps,
   subscribeAccountInvites,
   subscribeAssignedClients,
   subscribeClients,
@@ -55,6 +59,8 @@ import {
   subscribeTaxRecordsForClientIds,
   subscribeUsers,
   subscribeWeeklyPlans,
+  subscribeWorkflowSteps,
+  swapWorkflowStepOrder,
   updateUserAccess,
   quickUpdateTaskStatus,
 } from './services/firestoreService';
@@ -66,7 +72,7 @@ const MEMBER_FORBIDDEN_SECTIONS = new Set<NavSection>([
   'team',
   'accounts',
 ]);
-import { getCurrentISOWeek, getCurrentPeriodKey } from './utils/accounting';
+import { formatDateVN, getCurrentISOWeek, getCurrentPeriodKey } from './utils/accounting';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { Sidebar } from './components/Sidebar';
@@ -78,6 +84,7 @@ import { TasksWorkspace } from './components/TasksWorkspace';
 import { TaxesView } from './components/TaxesView';
 import { BillingView } from './components/BillingView';
 import { CatalogView } from './components/PlansAndCatalogView';
+import { WorkflowView } from './components/WorkflowView';
 import { GeneralPlanView } from './components/GeneralPlanView';
 import { PersonalPlanView } from './components/PersonalPlanView';
 import { AccountsView, TeamView } from './components/TeamAndAccountsView';
@@ -86,9 +93,11 @@ import {
   ContractModal,
   InvoiceModal,
   MemberModal,
+  TaskCompletionDateModal,
   TaskModal,
   TaxModal,
   TemplateModal,
+  WorkflowStepModal,
 } from './components/Modals';
 
 function AppShell() {
@@ -110,6 +119,7 @@ function AppShell() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [tasks, setTasks] = useState<AccountingTask[]>([]);
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
+  const [workflowSteps, setWorkflowSteps] = useState<WorkflowStep[]>([]);
   const [taxRecords, setTaxRecords] = useState<TaxRecord[]>([]);
   const [plans, setPlans] = useState<WeeklyPlan[]>([]);
   const [users, setUsers] = useState<AuthUser[]>([]);
@@ -133,6 +143,8 @@ function AppShell() {
   const [taxModal, setTaxModal] = useState<{ open: boolean; editing: TaxRecord | null; clientId?: string }>({ open: false, editing: null });
   const [memberModal, setMemberModal] = useState<{ open: boolean; editing: Member | null }>({ open: false, editing: null });
   const [templateModal, setTemplateModal] = useState<{ open: boolean; editing: TaskTemplate | null }>({ open: false, editing: null });
+  const [workflowModal, setWorkflowModal] = useState<{ open: boolean; editing: WorkflowStep | null }>({ open: false, editing: null });
+  const [completionModal, setCompletionModal] = useState<{ task: AccountingTask } | null>(null);
 
   const showToast = (msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind });
@@ -221,6 +233,7 @@ function AppShell() {
       setInvoices([]);
       setTasks([]);
       setTemplates([]);
+      setWorkflowSteps([]);
       setTaxRecords([]);
       setPlans([]);
       setUsers([]);
@@ -257,6 +270,9 @@ function AppShell() {
           setTemplates(rows);
           setTemplatesLoaded(true);
         }),
+        subscribeWorkflowSteps(setWorkflowSteps, (err) => {
+          showToast(`Lỗi tải quy trình làm việc: ${err.message}`, 'err');
+        }),
       ];
       return () => unsubs.forEach((fn) => fn());
     }
@@ -280,6 +296,9 @@ function AppShell() {
       subscribeTaskTemplates((rows) => {
         setTemplates(rows);
         setTemplatesLoaded(true);
+      }),
+      subscribeWorkflowSteps(setWorkflowSteps, (err) => {
+        showToast(`Lỗi tải quy trình làm việc: ${err.message}`, 'err');
       }),
       subscribeTaxRecords(setTaxRecords),
       subscribeWeeklyPlans(setPlans),
@@ -591,6 +610,15 @@ function AppShell() {
     }
   };
 
+  const handleQuickStatusChange = async (task: AccountingTask, status: TaskStatus) => {
+    if (status === 'Hoàn thành') {
+      setCompletionModal({ task });
+      return;
+    }
+    await quickUpdateTaskStatus(task, status);
+    showToast(`Đã cập nhật trạng thái: ${status}`);
+  };
+
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
@@ -649,10 +677,7 @@ function AppShell() {
               seeding={seeding}
               onSeedDemo={handleSeedDemo}
               onBulkGeneratePeriod={() => handleBulkGeneratePeriod()}
-              onQuickStatusChange={async (task, status: TaskStatus) => {
-                await quickUpdateTaskStatus(task, status);
-                showToast(`Đã cập nhật trạng thái: ${status}`);
-              }}
+              onQuickStatusChange={handleQuickStatusChange}
               onNavigate={handleNavigate}
               onOpenClientModal={() => setClientModal({ open: true, editing: null })}
             />
@@ -691,10 +716,7 @@ function AppShell() {
                 showToast(`Đã xóa doanh nghiệp ${c.name}.`);
               }}
               onGenerateTasksForClient={(c) => handleBulkGeneratePeriod([c])}
-              onQuickStatusChange={async (task, status: TaskStatus) => {
-                await quickUpdateTaskStatus(task, status);
-                showToast(`Đã cập nhật trạng thái: ${status}`);
-              }}
+              onQuickStatusChange={handleQuickStatusChange}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onAddContract={(clientId) => setContractModal({ open: true, editing: null, clientId })}
               onEditContract={(ct) => setContractModal({ open: true, editing: ct })}
@@ -716,10 +738,7 @@ function AppShell() {
               tasks={tasks}
               templates={templates}
               onBulkGeneratePeriod={() => handleBulkGeneratePeriod()}
-              onQuickStatusChange={async (task, status: TaskStatus) => {
-                await quickUpdateTaskStatus(task, status);
-                showToast(`Đã cập nhật trạng thái: ${status}`);
-              }}
+              onQuickStatusChange={handleQuickStatusChange}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onSelectClient={(id) => handleNavigate('clients', id)}
             />
@@ -768,10 +787,7 @@ function AppShell() {
                 await saveWeeklyPlan(currentUser, payload);
                 showToast('Đã lưu chỉ đạo kế hoạch chung.');
               }}
-              onQuickStatusChange={async (task, status: TaskStatus) => {
-                await quickUpdateTaskStatus(task, status);
-                showToast(`Đã cập nhật trạng thái: ${status}`);
-              }}
+              onQuickStatusChange={handleQuickStatusChange}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onNavigate={handleNavigate}
             />
@@ -794,15 +810,33 @@ function AppShell() {
                 await saveWeeklyPlan(currentUser, payload);
                 showToast('Đã lưu kế hoạch cá nhân.');
               }}
-              onQuickStatusChange={async (task, status: TaskStatus) => {
-                await quickUpdateTaskStatus(task, status);
-                showToast(`Đã cập nhật trạng thái: ${status}`);
-              }}
+              onQuickStatusChange={handleQuickStatusChange}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onSelectClient={(id) => handleNavigate('clients', id)}
               onAddOrEditTax={(clientId, existing) =>
                 setTaxModal({ open: true, editing: existing || null, clientId })
               }
+            />
+          )}
+
+          {activeSection === 'workflow' && (
+            <WorkflowView
+              userRole={currentUser.role}
+              steps={workflowSteps}
+              onAddStep={() => setWorkflowModal({ open: true, editing: null })}
+              onEditStep={(step) => setWorkflowModal({ open: true, editing: step })}
+              onDeleteStep={async (step) => {
+                await removeWorkflowStep(step.id);
+                showToast(`Đã xóa bước "${step.title}".`);
+              }}
+              onMoveStep={async (stepA, stepB) => {
+                await swapWorkflowStepOrder(currentUser, stepA, stepB);
+                showToast('Đã cập nhật thứ tự quy trình.');
+              }}
+              onSeedDefaults={async () => {
+                await seedDefaultWorkflowSteps(currentUser);
+                showToast('Đã nạp quy trình làm việc chuẩn 8 bước.');
+              }}
             />
           )}
 
@@ -1002,6 +1036,47 @@ function AppShell() {
           onDelete={async (id) => {
             await removeTaskTemplate(id);
             showToast('Đã xóa mẫu việc.');
+          }}
+        />
+      )}
+
+      {workflowModal.open && isAdmin && (
+        <WorkflowStepModal
+          initial={workflowModal.editing}
+          nextOrder={
+            workflowSteps.length > 0
+              ? Math.max(...workflowSteps.map((s) => s.order)) + 1
+              : 1
+          }
+          onClose={() => setWorkflowModal({ open: false, editing: null })}
+          onSave={async (data) => {
+            await saveWorkflowStep(currentUser, data, workflowModal.editing?.id);
+            showToast(
+              workflowModal.editing
+                ? 'Đã cập nhật bước quy trình.'
+                : 'Đã thêm bước quy trình mới.'
+            );
+          }}
+          onDelete={async (id) => {
+            await removeWorkflowStep(id);
+            showToast('Đã xóa bước quy trình.');
+          }}
+        />
+      )}
+
+      {completionModal && (
+        <TaskCompletionDateModal
+          task={completionModal.task}
+          clientName={clients.find((c) => c.id === completionModal.task.clientId)?.name}
+          onClose={() => setCompletionModal(null)}
+          onConfirm={async (completedAt) => {
+            await quickUpdateTaskStatus(
+              completionModal.task,
+              'Hoàn thành',
+              false,
+              completedAt
+            );
+            showToast(`Đã hoàn thành (thực tế: ${formatDateVN(completedAt)}).`);
           }}
         />
       )}

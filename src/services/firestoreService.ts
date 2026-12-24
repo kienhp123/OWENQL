@@ -33,10 +33,13 @@ import {
   TaxRecord,
   UserRole,
   WeeklyPlan,
+  WorkflowStep,
 } from '../types';
 import {
   computeDueDate,
   DEFAULT_ACCOUNTING_TEMPLATES,
+  DEFAULT_WORKFLOW_STEPS,
+  getTodayStr,
   isTemplateActiveForClient,
   makeSafeDocId,
 } from '../utils/accounting';
@@ -1098,7 +1101,7 @@ export async function saveTask(
   try {
     const completedAt =
       payload.status === 'Hoàn thành'
-        ? payload.completedAt || new Date().toISOString().slice(0, 10)
+        ? payload.completedAt || getTodayStr()
         : '';
     const waitingCustomer = payload.status === 'Chờ khách' ? true : Boolean(payload.waitingCustomer);
     if (id) {
@@ -1152,7 +1155,8 @@ export async function saveTask(
 export async function quickUpdateTaskStatus(
   task: AccountingTask,
   newStatus: TaskStatus,
-  waitingCustomer?: boolean
+  waitingCustomer?: boolean,
+  completedAt?: string
 ) {
   const path = `tasks/${task.id}`;
   try {
@@ -1163,7 +1167,10 @@ export async function quickUpdateTaskStatus(
     await updateDoc(doc(db, 'tasks', task.id), {
       status: newStatus,
       waitingCustomer: isWait,
-      completedAt: newStatus === 'Hoàn thành' ? new Date().toISOString().slice(0, 10) : '',
+      completedAt:
+        newStatus === 'Hoàn thành'
+          ? clampStr(completedAt || task.completedAt || getTodayStr(), 20)
+          : '',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1238,6 +1245,161 @@ export async function seedDefaultTaskTemplates(actor: AuthUser) {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'taskTemplates');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Workflow SOP Steps (Readable by all active users; Admin-only write)
+// ---------------------------------------------------------------------------
+function sanitizeHttpUrl(raw: unknown): string {
+  const s = clampStr(raw, 500);
+  if (!s) return '';
+  if (/^https?:\/\/[^\s]+$/i.test(s)) return s;
+  return '';
+}
+
+function sanitizeChecklist(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => clampStr(item, 300))
+    .filter((item) => item.length > 0)
+    .slice(0, 20);
+}
+
+export function subscribeWorkflowSteps(
+  onData: (rows: WorkflowStep[]) => void,
+  onError?: (err: Error) => void
+) {
+  const q = query(collection(db, 'workflowSteps'), where('order', '>=', 0), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: WorkflowStep[] = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          order: Number(x.order) || 1,
+          phase: String(x.phase || 'Khác'),
+          title: String(x.title || ''),
+          roleLabel: String(x.roleLabel || ''),
+          timing: String(x.timing || ''),
+          description: String(x.description || ''),
+          checklist: Array.isArray(x.checklist)
+            ? x.checklist.map((i) => String(i)).filter(Boolean)
+            : [],
+          referenceUrl: String(x.referenceUrl || ''),
+          notes: String(x.notes || ''),
+          updatedBy: String(x.updatedBy || ''),
+          updatedByName: String(x.updatedByName || ''),
+          createdAt: tsToIso(x.createdAt),
+          updatedAt: tsToIso(x.updatedAt),
+        };
+      });
+      onData(rows.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, 'vi')));
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'workflowSteps');
+    }
+  );
+}
+
+export async function saveWorkflowStep(
+  actor: AuthUser,
+  payload: Omit<WorkflowStep, 'id' | 'updatedBy' | 'updatedByName' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || `wf_${payload.order}_${Date.now().toString(36)}`;
+  const path = `workflowSteps/${docId}`;
+  try {
+    const clean = {
+      order: clampNum(Math.round(payload.order), 1, 100),
+      phase: clampStr(payload.phase || 'Khác', 80),
+      title: clampStr(payload.title, 200),
+      roleLabel: clampStr(payload.roleLabel, 120),
+      timing: clampStr(payload.timing, 120),
+      description: clampStr(payload.description, 3000),
+      checklist: sanitizeChecklist(payload.checklist),
+      referenceUrl: sanitizeHttpUrl(payload.referenceUrl),
+      notes: clampStr(payload.notes, 1500),
+      updatedBy: actor.uid,
+      updatedByName: clampStr(actor.name, 120),
+    };
+    if (id) {
+      await updateDoc(doc(db, 'workflowSteps', id), {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'workflowSteps', docId), {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function swapWorkflowStepOrder(
+  actor: AuthUser,
+  stepA: WorkflowStep,
+  stepB: WorkflowStep
+) {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workflowSteps', stepA.id), {
+      order: stepB.order,
+      updatedBy: actor.uid,
+      updatedByName: clampStr(actor.name, 120),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'workflowSteps', stepB.id), {
+      order: stepA.order,
+      updatedBy: actor.uid,
+      updatedByName: clampStr(actor.name, 120),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'workflowSteps');
+  }
+}
+
+export async function removeWorkflowStep(id: string) {
+  try {
+    await deleteDoc(doc(db, 'workflowSteps', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `workflowSteps/${id}`);
+  }
+}
+
+export async function seedDefaultWorkflowSteps(actor: AuthUser) {
+  const batch = writeBatch(db);
+  for (const step of DEFAULT_WORKFLOW_STEPS) {
+    const ref = doc(db, 'workflowSteps', `wf_std_${step.order}`);
+    batch.set(ref, {
+      order: clampNum(step.order, 1, 100),
+      phase: clampStr(step.phase, 80),
+      title: clampStr(step.title, 200),
+      roleLabel: clampStr(step.roleLabel, 120),
+      timing: clampStr(step.timing, 120),
+      description: clampStr(step.description, 3000),
+      checklist: sanitizeChecklist(step.checklist),
+      referenceUrl: sanitizeHttpUrl(step.referenceUrl),
+      notes: clampStr(step.notes, 1500),
+      updatedBy: actor.uid,
+      updatedByName: clampStr(actor.name, 120),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'workflowSteps');
   }
 }
 

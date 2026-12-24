@@ -256,9 +256,9 @@ export const TaxesView: React.FC<TaxesViewProps> = ({
               <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
                 <th className="py-3 pl-5 pr-3">Doanh nghiệp</th>
                 <th className="py-3 px-3 whitespace-nowrap">Kỳ</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">GTGT (Tạm / Đã)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">TNCN (Tạm / Đã)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">TNDN (Tạm / Đã)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">GTGT (Tạm / Đã · Ngày)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">TNCN (Tạm / Đã · Ngày)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">TNDN (Tạm / Đã · Ngày)</th>
                 <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">Còn phải nộp</th>
               </tr>
             </thead>

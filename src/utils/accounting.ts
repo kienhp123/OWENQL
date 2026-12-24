@@ -119,6 +119,165 @@ export const DEFAULT_ACCOUNTING_TEMPLATES: StandardTemplateSeed[] = [
   },
 ];
 
+export interface WorkflowStepSeed {
+  order: number;
+  phase: string;
+  title: string;
+  roleLabel: string;
+  timing: string;
+  description: string;
+  checklist: string[];
+  referenceUrl: string;
+  notes: string;
+}
+
+export const WORKFLOW_PHASES = [
+  'Đầu kỳ',
+  'Xử lý chứng từ',
+  'Kê khai & Báo cáo',
+  'Nộp thuế & Lưu trữ',
+  'Tiếp nhận KH mới',
+  'Khác',
+];
+
+export const DEFAULT_WORKFLOW_STEPS: WorkflowStepSeed[] = [
+  {
+    order: 1,
+    phase: 'Đầu kỳ',
+    title: 'Đôn đốc khách nộp bảo hiểm xã hội & rà soát nhân sự',
+    roleLabel: 'Kế toán viên phụ trách',
+    timing: 'Trước ngày 29 tháng T',
+    description:
+      'Liên hệ bộ phận nhân sự/chủ doanh nghiệp để nhắc nộp tiền BHXH đúng hạn, đồng thời chốt biến động tăng/giảm lao động trong kỳ để tính lương chính xác.',
+    checklist: [
+      'Gửi thông báo số tiền BHXH dự kiến và hạn nộp cho khách hàng',
+      'Xác nhận danh sách nhân sự tăng mới, nghỉ việc, nghỉ thai sản',
+      'Lưu ủy nhiệm chi hoặc biên lai đóng BHXH vào thư mục tháng T',
+    ],
+    referenceUrl: '',
+    notes: 'Tháng 2 lấy hạn ngày 28 (hoặc 29 năm nhuận) để tránh phát sinh lãi chậm nộp.',
+  },
+  {
+    order: 2,
+    phase: 'Đầu kỳ',
+    title: 'Tiếp nhận & kiểm tra sơ bộ chứng từ gốc',
+    roleLabel: 'Kế toán viên phụ trách',
+    timing: 'Ngày 01 – 05 tháng T+1',
+    description:
+      'Thu thập đầy đủ hóa đơn mua vào/bán ra, bảng chấm công, sao kê ngân hàng, phiếu nhập xuất kho và hợp đồng mới phát sinh. Gắn cờ "Chờ khách" ngay nếu quá ngày 05 chưa đủ hồ sơ.',
+    checklist: [
+      'Đồng bộ hóa đơn điện tử đầu vào – đầu ra trên cổng thuế',
+      'Nhận sao kê ngân hàng đầy đủ các tài khoản công ty (PDF/Excel)',
+      'Nhận bảng chấm công, tạm ứng, hợp đồng mới và chứng từ thanh toán tiền mặt',
+      'Đối chiếu nhanh tính hợp lệ MST, tên công ty, chữ ký số trên hóa đơn',
+    ],
+    referenceUrl: '',
+    notes: 'Đây là nút thắt đầu vào quan trọng nhất — phải ghi rõ chứng từ còn thiếu khi nhắc khách.',
+  },
+  {
+    order: 3,
+    phase: 'Xử lý chứng từ',
+    title: 'Tính lương, khấu trừ thuế TNCN & hạch toán chi phí nhân sự',
+    roleLabel: 'Kế toán viên phụ trách',
+    timing: 'Ngày 03 – 05 tháng T+1',
+    description:
+      'Lập bảng lương tháng, trích BHXH/BHYT/BHTN/KPCĐ và tính thuế TNCN phải khấu trừ theo biểu lũy tiến hoặc 10% cho lao động thời vụ, gửi khách xác nhận trước khi chi trả.',
+    checklist: [
+      'Đối chiếu bảng chấm công, tăng ca, thưởng phạt và phụ cấp',
+      'Kiểm tra đăng ký người phụ thuộc và MST cá nhân cho nhân viên mới',
+      'Gửi bảng lương nháp cho doanh nghiệp duyệt',
+      'Hạch toán bút toán lương, bảo hiểm và thuế TNCN vào phần mềm kế toán',
+    ],
+    referenceUrl: '',
+    notes: 'Lưu ý kiểm tra cam kết mẫu 08/CK-TNCN với hợp đồng dưới 3 tháng hoặc vãng lai.',
+  },
+  {
+    order: 4,
+    phase: 'Xử lý chứng từ',
+    title: 'Đối chiếu & hoàn tất hạch toán ngân hàng, công nợ, kho',
+    roleLabel: 'Kế toán viên phụ trách',
+    timing: 'Ngày 06 – 10 tháng T+1',
+    description:
+      'Hạch toán toàn bộ giao dịch ngân hàng theo sao kê, khớp số dư cuối kỳ, đối chiếu công nợ khách hàng/nhà cung cấp và kiểm tra giá trị tồn kho (nếu có sản xuất/thương mại).',
+    checklist: [
+      'Khớp số dư đầu kỳ và cuối kỳ tất cả tài khoản ngân hàng',
+      'Phân loại rõ khoản vay, hoàn ứng, nộp thuế, phí chuyển tiền',
+      'Rà soát hóa đơn trên 5–20 triệu thanh toán không dùng tiền mặt',
+      'Cập nhật nhập – xuất – tồn kho và tính giá xuất kho (nếu áp dụng)',
+    ],
+    referenceUrl: '',
+    notes: 'Chỉ chuyển sang bước 6 sau khi đã hoàn tất cả bước 3 và bước 4.',
+  },
+  {
+    order: 5,
+    phase: 'Kê khai & Báo cáo',
+    title: 'Lập & nộp báo cáo thuế tháng (DN khai theo tháng)',
+    roleLabel: 'Kế toán viên & Kế toán trưởng duyệt',
+    timing: 'Trước ngày 18 tháng T+1',
+    description:
+      'Dành cho doanh nghiệp khai thuế GTGT/TNCN theo tháng. Tổng hợp bảng kê hóa đơn, kiểm tra chênh lệch tờ khai và sổ cái, trình duyệt trước khi ký nộp điện tử sớm 2 ngày so với hạn luật định.',
+    checklist: [
+      'Đối chiếu tổng doanh thu và thuế GTGT đầu ra giữa tờ khai và phần mềm',
+      'Kiểm tra số thuế GTGT còn được khấu trừ chuyển kỳ sau',
+      'Gửi Quản trị viên / Kế toán trưởng rà soát chéo trước khi nộp',
+      'Nộp tờ khai và tải thông báo chấp nhận (bước 2) của cơ quan thuế',
+    ],
+    referenceUrl: '',
+    notes: 'Đặt hạn nội bộ ngày 18 (trước hạn luật định ngày 20) để có thời gian xử lý lỗi ký số hoặc tờ khai.',
+  },
+  {
+    order: 6,
+    phase: 'Kê khai & Báo cáo',
+    title: 'Lên tờ khai, báo cáo lỗ lãi & tạm tính số thuế',
+    roleLabel: 'Kế toán viên phụ trách',
+    timing: 'Trước ngày 20 tháng T+1',
+    description:
+      'Lập bảng cân đối phát sinh, kết quả kinh doanh tạm tính và xác định số thuế GTGT, TNCN, TNDN tạm nộp. Cập nhật đầy đủ vào mục Sổ thuế và gửi tóm tắt cho doanh nghiệp.',
+    checklist: [
+      'Kiểm tra không còn tài khoản treo, âm kho hoặc âm quỹ tiền mặt',
+      'Ước tính chi phí hợp lý và số thuế GTGT, TNCN, TNDN tạm nộp',
+      'Nhập số liệu tạm nộp vào phân hệ Sổ thuế của doanh nghiệp',
+      'Gửi báo cáo nhanh doanh thu – chi phí – lợi nhuận dự kiến cho giám đốc',
+    ],
+    referenceUrl: '',
+    notes: 'Cần hoàn thành bước 3 (lương) và bước 4 (ngân hàng) trước khi chốt lỗ lãi.',
+  },
+  {
+    order: 7,
+    phase: 'Kê khai & Báo cáo',
+    title: 'Lập & nộp tờ khai GTGT/TNCN quý (T1, T4, T7, T10)',
+    roleLabel: 'Kế toán viên & Kế toán trưởng duyệt',
+    timing: 'Trước ngày 25 tháng T+1 (đầu quý sau)',
+    description:
+      'Tổng hợp số liệu cả 3 tháng trong quý đối với doanh nghiệp khai thuế theo quý. Rà soát hóa đơn điều chỉnh/thay thế, trình duyệt nội bộ và nộp điện tử trước hạn luật định.',
+    checklist: [
+      'Gom đủ hóa đơn đầu vào – đầu ra và kiểm tra tờ khai điều chỉnh trong quý',
+      'Khớp số liệu khấu trừ TNCN theo 3 bảng lương của quý',
+      'Trình duyệt nội bộ và ký nộp điện tử lên hệ thống Thuế',
+      'Lưu tờ khai XML/PDF và thông báo chấp nhận từ cơ quan thuế',
+    ],
+    referenceUrl: '',
+    notes: 'Hạn nội bộ ngày 25 (trước hạn luật định 30/31) để kịp đối chiếu và nộp tiền thuế.',
+  },
+  {
+    order: 8,
+    phase: 'Nộp thuế & Lưu trữ',
+    title: 'Theo dõi nộp ngân sách, chốt Sổ thuế & lưu trữ hồ sơ kỳ',
+    roleLabel: 'Kế toán viên phụ trách',
+    timing: 'Trước ngày cuối tháng T+1',
+    description:
+      'Lập giấy nộp tiền thuế (hoặc hướng dẫn khách tự nộp), xác nhận chứng từ nộp tiền thành công, cập nhật mục "Đã nộp" trong Sổ thuế và khóa sổ lưu trữ chứng từ điện tử.',
+    checklist: [
+      'Gửi giấy nộp tiền / mã nộp ngân sách cho đúng tiểu mục thuế',
+      'Xác nhận tiền đã vào ngân sách và lưu giấy nộp tiền PDF',
+      'Cập nhật số tiền và ngày nộp thực tế vào phân hệ Sổ thuế',
+      'Đặt tên chuẩn và lưu trữ trọn bộ hồ sơ kỳ (sao kê, bảng lương, tờ khai, thông báo)',
+    ],
+    referenceUrl: '',
+    notes: 'Đảm bảo mục Còn phải nộp trong Sổ thuế về 0 đồng trước khi đóng kỳ.',
+  },
+];
+
 export const QUARTERLY_ACTIVE_MONTHS = [1, 4, 7, 10];
 
 export function isLeapYear(year: number): boolean {

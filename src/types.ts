@@ -24,6 +24,7 @@ export type NavSection =
   | 'general-plan'
   | 'personal-plan'
   | 'catalog'
+  | 'workflow'
   | 'team'
   | 'accounts';
 
@@ -154,6 +155,23 @@ export interface TaskTemplate {
   dependsOnSteps: number[];
   notes: string;
   createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowStep {
+  id: string;
+  order: number;
+  phase: string;
+  title: string;
+  roleLabel: string;
+  timing: string;
+  description: string;
+  checklist: string[];
+  referenceUrl: string;
+  notes: string;
+  updatedBy: string;
+  updatedByName: string;
   createdAt: string;
   updatedAt: string;
 }

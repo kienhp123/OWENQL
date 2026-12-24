@@ -1219,22 +1219,29 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                 onDragOver={(e) => {
                   if (!canEditTasks) return;
                   e.preventDefault();
-                  setDragOverCol(colStatus);
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverCol !== colStatus) setDragOverCol(colStatus);
                 }}
-                onDragLeave={() => setDragOverCol(null)}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOverCol((prev) => (prev === colStatus ? null : prev));
+                  }
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragOverCol(null);
-                  if (!canEditTasks || !dragTaskId) return;
-                  const task = myTasks.find((t) => t.id === dragTaskId);
+                  if (!canEditTasks) return;
+                  const droppedId = e.dataTransfer.getData('text/plain') || dragTaskId;
+                  setDragTaskId(null);
+                  if (!droppedId) return;
+                  const task = myTasks.find((t) => t.id === droppedId);
                   if (task && task.status !== colStatus) {
                     onQuickStatusChange(task, colStatus);
                   }
-                  setDragTaskId(null);
                 }}
                 className={`rounded-xl border p-3 min-h-[240px] transition-colors ${
                   isOver
-                    ? 'border-blue-500 bg-blue-50/40'
+                    ? 'border-blue-500 bg-blue-50/60 ring-1 ring-blue-300'
                     : 'border-slate-200 bg-slate-50/70'
                 }`}
               >
@@ -1251,16 +1258,31 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                   {colTasks.map((task) => {
                     const client = clientMap.get(task.clientId);
                     const overdue = isTaskOverdue(task, today);
+                    const isDragging = dragTaskId === task.id;
+                    const completedLate =
+                      task.status === 'Hoàn thành' &&
+                      Boolean(task.completedAt) &&
+                      Boolean(task.dueDate) &&
+                      task.completedAt > task.dueDate;
                     return (
                       <div
                         key={task.id}
                         draggable={canEditTasks}
-                        onDragStart={() => setDragTaskId(task.id)}
+                        onDragStart={(e) => {
+                          if (!canEditTasks) return;
+                          e.dataTransfer.setData('text/plain', task.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDragTaskId(task.id);
+                        }}
                         onDragEnd={() => {
                           setDragTaskId(null);
                           setDragOverCol(null);
                         }}
-                        className={`rounded-lg border border-slate-200 bg-white p-3 space-y-2 transition-colors ${
+                        className={`rounded-lg border bg-white p-3 space-y-2 transition-all select-none ${
+                          isDragging
+                            ? 'border-blue-400 opacity-50 shadow-sm'
+                            : 'border-slate-200'
+                        } ${
                           canEditTasks
                             ? 'cursor-grab active:cursor-grabbing hover:border-slate-300'
                             : ''
@@ -1287,18 +1309,27 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
                           <span
                             className={`font-mono text-[11px] tabular-nums ${
-                              overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                              overdue || completedLate
+                                ? 'font-semibold text-red-600'
+                                : task.status === 'Hoàn thành' && task.completedAt
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
                             }`}
                           >
-                            {formatDateVN(task.dueDate)}
+                            {task.status === 'Hoàn thành' && task.completedAt
+                              ? `Thực tế ${formatDateVN(task.completedAt).slice(0, 5)}`
+                              : formatDateVN(task.dueDate)}
                           </span>
                           {canEditTasks && (
                             <select
                               value={task.status}
+                              draggable={false}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onDragStart={(e) => e.preventDefault()}
                               onChange={(e) =>
                                 onQuickStatusChange(task, e.target.value as TaskStatus)
                               }
-                              className="h-6 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-700 focus:outline-none"
+                              className="h-6 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-700 focus:outline-none cursor-pointer"
                             >
                               {TASK_STATUSES.map((st) => (
                                 <option key={st} value={st}>
@@ -1312,7 +1343,13 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                     );
                   })}
                   {colTasks.length === 0 && (
-                    <p className="py-8 text-center text-xs text-slate-400">Trống</p>
+                    <p
+                      className={`py-8 text-center text-xs ${
+                        isOver ? 'font-medium text-blue-700' : 'text-slate-400'
+                      }`}
+                    >
+                      {isOver ? 'Thả thẻ vào đây' : 'Trống'}
+                    </p>
                   )}
                 </div>
               </div>

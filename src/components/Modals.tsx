@@ -17,8 +17,27 @@ import {
   TaxCycle,
   TaxRecord,
   TemplateCycle,
+  WorkflowStep,
 } from '../types';
-import { computeTaxTotals, formatVND, getTodayStr, TASK_STATUSES } from '../utils/accounting';
+import { computeTaxTotals, formatDateVN, formatVND, getTodayStr, TASK_STATUSES, WORKFLOW_PHASES } from '../utils/accounting';
+
+function getActualVsDueLabel(
+  actualDate: string,
+  dueDate: string
+): { text: string; cls: string } | null {
+  if (!actualDate || !dueDate) return null;
+  const actualMs = new Date(`${actualDate}T00:00:00`).getTime();
+  const dueMs = new Date(`${dueDate}T00:00:00`).getTime();
+  if (Number.isNaN(actualMs) || Number.isNaN(dueMs)) return null;
+  const diffDays = Math.round((actualMs - dueMs) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) {
+    return { text: `Sớm ${Math.abs(diffDays)} ngày so với hạn`, cls: 'text-emerald-700' };
+  }
+  if (diffDays === 0) {
+    return { text: 'Hoàn thành đúng hạn', cls: 'text-emerald-700' };
+  }
+  return { text: `Trễ ${diffDays} ngày so với hạn`, cls: 'text-red-600' };
+}
 
 interface ModalShellProps {
   title: string;
@@ -487,13 +506,20 @@ export const TaskModal: React.FC<{
   const [assigneeId, setAssigneeId] = useState(initial?.assigneeId || members[0]?.id || '');
   const [priority, setPriority] = useState<Priority>(initial?.priority || 'Cao');
   const [status, setStatus] = useState<TaskStatus>(initial?.status || 'Cần làm');
+  const [completedAt, setCompletedAt] = useState(
+    initial?.completedAt || (initial?.status === 'Hoàn thành' ? getTodayStr() : '')
+  );
   const [waitingCustomer, setWaitingCustomer] = useState(Boolean(initial?.waitingCustomer));
   const [notes, setNotes] = useState(initial?.notes || '');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (status === 'Chờ khách') setWaitingCustomer(true);
+    if (status === 'Hoàn thành' && !completedAt) setCompletedAt(getTodayStr());
   }, [status]);
+
+  const actualHint =
+    status === 'Hoàn thành' ? getActualVsDueLabel(completedAt, dueDate) : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -514,7 +540,7 @@ export const TaskModal: React.FC<{
         waitingCustomer,
         dependsOnSteps: initial?.dependsOnSteps || [],
         notes,
-        completedAt: initial?.completedAt || '',
+        completedAt: status === 'Hoàn thành' ? completedAt || getTodayStr() : '',
       });
       onClose();
     } finally {
@@ -588,6 +614,38 @@ export const TaskModal: React.FC<{
             Gắn cờ Chờ khách hàng (thiếu chứng từ/sao kê)
           </label>
         </div>
+        {status === 'Hoàn thành' && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div className="flex-1 max-w-[240px]">
+                <label className="block text-xs font-semibold text-emerald-900 mb-1">
+                  Ngày hoàn thành thực tế *
+                </label>
+                <input
+                  type="date"
+                  required
+                  className={inputCls}
+                  value={completedAt}
+                  onChange={(e) => setCompletedAt(e.target.value)}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCompletedAt(getTodayStr())}
+                  className="h-9 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                >
+                  Hôm nay
+                </button>
+              </div>
+            </div>
+            {actualHint && (
+              <p className={`mt-1.5 text-xs font-medium ${actualHint.cls}`}>
+                {actualHint.text} (hạn {formatDateVN(dueDate)})
+              </p>
+            )}
+          </div>
+        )}
         <div>
           <label className={labelCls}>Ghi chú / Điều kiện phụ thuộc</label>
           <textarea rows={3} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />
@@ -701,23 +759,72 @@ export const TaxModal: React.FC<{
             { name: 'Thuế GTGT', est: vatEstimated, setEst: setVatEstimated, paid: vatPaid, setPaid: setVatPaid, date: vatPaidDate, setDate: setVatPaidDate },
             { name: 'Thuế TNCN', est: pitEstimated, setEst: setPitEstimated, paid: pitPaid, setPaid: setPitPaid, date: pitPaidDate, setDate: setPitPaidDate },
             { name: 'Thuế TNDN', est: citEstimated, setEst: setCitEstimated, paid: citPaid, setPaid: setCitPaid, date: citPaidDate, setDate: setCitPaidDate },
-          ].map((row) => (
-            <div key={row.name} className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3.5 items-end">
-              <div className="text-sm font-semibold text-slate-900 pb-1.5">{row.name}</div>
-              <div>
-                <label className={labelCls}>Tạm nộp (VNĐ)</label>
-                <input type="number" min={0} className={`${inputCls} font-mono text-xs`} value={row.est} onChange={(e) => row.setEst(e.target.value)} />
+          ].map((row) => {
+            const paidNum = Number(row.paid) || 0;
+            const missingDate = paidNum > 0 && !row.date;
+            return (
+              <div key={row.name} className="p-3.5 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                  <div className="text-sm font-semibold text-slate-900 pb-1.5">{row.name}</div>
+                  <div>
+                    <label className={labelCls}>Tạm nộp (VNĐ)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      className={`${inputCls} font-mono text-xs`}
+                      value={row.est}
+                      onChange={(e) => row.setEst(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Đã nộp (VNĐ)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      className={`${inputCls} font-mono text-xs`}
+                      value={row.paid}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const prevNum = Number(row.paid) || 0;
+                        const nextNum = Number(val) || 0;
+                        row.setPaid(val);
+                        if (prevNum <= 0 && nextNum > 0 && !row.date) {
+                          row.setDate(getTodayStr());
+                        }
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-slate-700">
+                        Ngày nộp thực tế
+                      </label>
+                      {!row.date && (
+                        <button
+                          type="button"
+                          onClick={() => row.setDate(getTodayStr())}
+                          className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                        >
+                          Hôm nay
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="date"
+                      className={`${inputCls} text-xs ${missingDate ? 'border-amber-400 bg-amber-50/40' : ''}`}
+                      value={row.date}
+                      onChange={(e) => row.setDate(e.target.value)}
+                    />
+                  </div>
+                </div>
+                {missingDate && (
+                  <p className="text-[11px] font-medium text-amber-700 sm:text-right">
+                    Đã ghi nhận số tiền nộp — vui lòng chọn ngày nộp thực tế.
+                  </p>
+                )}
               </div>
-              <div>
-                <label className={labelCls}>Đã nộp (VNĐ)</label>
-                <input type="number" min={0} className={`${inputCls} font-mono text-xs`} value={row.paid} onChange={(e) => row.setPaid(e.target.value)} />
-              </div>
-              <div>
-                <label className={labelCls}>Ngày nộp</label>
-                <input type="date" className={`${inputCls} text-xs`} value={row.date} onChange={(e) => row.setDate(e.target.value)} />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs">
@@ -954,6 +1061,318 @@ export const TemplateModal: React.FC<{
               {saving ? 'Đang lưu...' : 'Lưu mẫu việc'}
             </button>
           </div>
+        </div>
+      </form>
+    </ModalShell>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Workflow Step Modal (Admin Only)
+// ---------------------------------------------------------------------------
+export const WorkflowStepModal: React.FC<{
+  initial?: WorkflowStep | null;
+  nextOrder: number;
+  onClose: () => void;
+  onSave: (
+    data: Omit<WorkflowStep, 'id' | 'updatedBy' | 'updatedByName' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
+}> = ({ initial, nextOrder, onClose, onSave, onDelete }) => {
+  const [order, setOrder] = useState(String(initial?.order ?? nextOrder));
+  const [phase, setPhase] = useState(initial?.phase || WORKFLOW_PHASES[0]);
+  const [title, setTitle] = useState(initial?.title || '');
+  const [roleLabel, setRoleLabel] = useState(initial?.roleLabel || 'Kế toán viên phụ trách');
+  const [timing, setTiming] = useState(initial?.timing || '');
+  const [description, setDescription] = useState(initial?.description || '');
+  const [checklistText, setChecklistText] = useState((initial?.checklist || []).join('\n'));
+  const [referenceUrl, setReferenceUrl] = useState(initial?.referenceUrl || '');
+  const [notes, setNotes] = useState(initial?.notes || '');
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    const trimmedUrl = referenceUrl.trim();
+    if (trimmedUrl && !/^https?:\/\/[^\s]+$/i.test(trimmedUrl)) {
+      setFormError('Đường dẫn tài liệu phải bắt đầu bằng http:// hoặc https://');
+      return;
+    }
+    setFormError('');
+    setSaving(true);
+    try {
+      const checklist = checklistText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(0, 20);
+      await onSave({
+        order: Math.min(100, Math.max(1, Number(order) || 1)),
+        phase: phase.trim() || 'Khác',
+        title: title.trim(),
+        roleLabel: roleLabel.trim(),
+        timing: timing.trim(),
+        description: description.trim(),
+        checklist,
+        referenceUrl: trimmedUrl,
+        notes: notes.trim(),
+      });
+      onClose();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Không thể lưu bước quy trình.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell
+      title={initial ? 'Chỉnh sửa bước quy trình' : 'Thêm bước quy trình làm việc'}
+      onClose={onClose}
+      maxWidth="max-w-2xl"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className={labelCls}>Thứ tự bước</label>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              className={`${inputCls} font-mono`}
+              value={order}
+              onChange={(e) => setOrder(e.target.value)}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelCls}>Giai đoạn *</label>
+            <select
+              className={inputCls}
+              value={WORKFLOW_PHASES.includes(phase) ? phase : 'Khác'}
+              onChange={(e) => setPhase(e.target.value)}
+            >
+              {WORKFLOW_PHASES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label className={labelCls}>Tên bước quy trình *</label>
+          <input
+            className={inputCls}
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+            placeholder="Ví dụ: Tiếp nhận & kiểm tra sơ bộ chứng từ gốc"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls}>Vai trò thực hiện</label>
+            <input
+              className={inputCls}
+              value={roleLabel}
+              onChange={(e) => setRoleLabel(e.target.value)}
+              maxLength={120}
+              placeholder="Kế toán viên phụ trách"
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Thời điểm / Hạn chuẩn</label>
+            <input
+              className={inputCls}
+              value={timing}
+              onChange={(e) => setTiming(e.target.value)}
+              maxLength={120}
+              placeholder="Ngày 01 – 05 tháng T+1"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className={labelCls}>Hướng dẫn chi tiết</label>
+          <textarea
+            rows={4}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            maxLength={3000}
+            placeholder="Mô tả rõ cách thực hiện, tiêu chuẩn kiểm tra và bước bàn giao..."
+          />
+        </div>
+
+        <div>
+          <label className={labelCls}>
+            Danh mục kiểm tra / hồ sơ cần có (mỗi dòng 1 mục, tối đa 20 mục)
+          </label>
+          <textarea
+            rows={4}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+            value={checklistText}
+            onChange={(e) => setChecklistText(e.target.value)}
+            placeholder={'Nhận sao kê ngân hàng đầy đủ các tài khoản\nKiểm tra tính hợp lệ hóa đơn điện tử\n...'}
+          />
+        </div>
+
+        <div>
+          <label className={labelCls}>Liên kết biểu mẫu / tài liệu hướng dẫn (tùy chọn)</label>
+          <input
+            type="url"
+            className={inputCls}
+            value={referenceUrl}
+            onChange={(e) => setReferenceUrl(e.target.value)}
+            maxLength={500}
+            placeholder="https://drive.google.com/..."
+          />
+        </div>
+
+        <div>
+          <label className={labelCls}>Lưu ý rủi ro / lỗi thường gặp</label>
+          <textarea
+            rows={2}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            maxLength={1500}
+          />
+        </div>
+
+        {formError && (
+          <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+            {formError}
+          </p>
+        )}
+
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+          {initial && onDelete ? (
+            <button
+              type="button"
+              onClick={async () => {
+                await onDelete(initial.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Xóa bước
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Đang lưu...' : 'Lưu bước quy trình'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </ModalShell>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Task Completion Date Prompt Modal (when quick-changing status to Hoàn thành)
+// ---------------------------------------------------------------------------
+export const TaskCompletionDateModal: React.FC<{
+  task: AccountingTask;
+  clientName?: string;
+  onClose: () => void;
+  onConfirm: (completedAt: string) => Promise<void>;
+}> = ({ task, clientName, onClose, onConfirm }) => {
+  const [completedAt, setCompletedAt] = useState(task.completedAt || getTodayStr());
+  const [saving, setSaving] = useState(false);
+
+  const hint = getActualVsDueLabel(completedAt, task.dueDate);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completedAt) return;
+    setSaving(true);
+    try {
+      await onConfirm(completedAt);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell
+      title="Xác nhận ngày hoàn thành thực tế"
+      onClose={onClose}
+      maxWidth="max-w-md"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+          <p className="font-semibold text-slate-900">
+            {task.stepOrder}. {task.title}
+          </p>
+          <p className="mt-0.5 text-slate-500">
+            {clientName ? `${clientName} · ` : ''}Hạn chót:{' '}
+            <span className="font-mono font-medium text-slate-700 tabular-nums">
+              {formatDateVN(task.dueDate)}
+            </span>
+          </p>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-xs font-semibold text-slate-700">
+              Ngày hoàn thành thực tế *
+            </label>
+            <button
+              type="button"
+              onClick={() => setCompletedAt(getTodayStr())}
+              className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+            >
+              Hôm nay
+            </button>
+          </div>
+          <input
+            type="date"
+            required
+            autoFocus
+            className={inputCls}
+            value={completedAt}
+            onChange={(e) => setCompletedAt(e.target.value)}
+          />
+          {hint && (
+            <p className={`mt-1.5 text-xs font-medium ${hint.cls}`}>{hint.text}</p>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={saving || !completedAt}
+            className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+          >
+            {saving ? 'Đang lưu...' : 'Xác nhận hoàn thành'}
+          </button>
         </div>
       </form>
     </ModalShell>

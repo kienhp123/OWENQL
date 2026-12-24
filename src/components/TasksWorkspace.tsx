@@ -67,6 +67,8 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [search, setSearch] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const canEdit = userRole === 'admin' || userRole === 'member';
 
   const stepHeaders = useMemo(() => {
@@ -309,8 +311,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                                 onClick={() => onEditTask(task)}
                                 className={`w-full rounded-md px-2 py-1.5 text-center transition-colors cursor-pointer ${TASK_STATUS_BG[task.status]} hover:ring-1 hover:ring-slate-300`}
                                 title={`${task.title} · Hạn ${formatDateVN(task.dueDate)}${
-                                  missing.length > 0 ? ` · Chờ bước ${missing.join('+')}` : ''
-                                }`}
+                                  task.status === 'Hoàn thành' && task.completedAt
+                                    ? ` · Thực tế ${formatDateVN(task.completedAt)}`
+                                    : ''
+                                }${missing.length > 0 ? ` · Chờ bước ${missing.join('+')}` : ''}`}
                               >
                                 <div className="font-semibold whitespace-nowrap flex items-center justify-center gap-1">
                                   {task.status === 'Chờ khách' && (
@@ -320,10 +324,21 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                                 </div>
                                 <div
                                   className={`mt-0.5 font-mono text-[10px] tabular-nums ${
-                                    overdue ? 'font-bold text-red-600' : 'opacity-75'
+                                    overdue
+                                      ? 'font-bold text-red-600'
+                                      : task.status === 'Hoàn thành' &&
+                                        task.completedAt &&
+                                        task.dueDate &&
+                                        task.completedAt > task.dueDate
+                                      ? 'font-semibold text-red-600'
+                                      : 'opacity-75'
                                   }`}
                                 >
-                                  {task.dueDate ? `${task.dueDate.slice(8, 10)}/${task.dueDate.slice(5, 7)}` : '—'}
+                                  {task.status === 'Hoàn thành' && task.completedAt
+                                    ? `✓ ${task.completedAt.slice(8, 10)}/${task.completedAt.slice(5, 7)}`
+                                    : task.dueDate
+                                    ? `${task.dueDate.slice(8, 10)}/${task.dueDate.slice(5, 7)}`
+                                    : '—'}
                                   {overdue ? ' !' : ''}
                                 </div>
                               </button>
@@ -343,10 +358,38 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5 items-start">
           {TASK_STATUSES.map((colStatus) => {
             const items = filteredTasks.filter((t) => t.status === colStatus);
+            const isOver = dragOverCol === colStatus;
             return (
               <div
                 key={colStatus}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 min-h-[260px]"
+                onDragOver={(e) => {
+                  if (!canEdit) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverCol !== colStatus) setDragOverCol(colStatus);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOverCol((prev) => (prev === colStatus ? null : prev));
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverCol(null);
+                  if (!canEdit) return;
+                  const droppedId = e.dataTransfer.getData('text/plain') || dragTaskId;
+                  setDragTaskId(null);
+                  if (!droppedId) return;
+                  const task = filteredTasks.find((t) => t.id === droppedId);
+                  if (task && task.status !== colStatus) {
+                    onQuickStatusChange(task, colStatus);
+                  }
+                }}
+                className={`rounded-xl border p-3 min-h-[260px] transition-colors ${
+                  isOver
+                    ? 'border-blue-500 bg-blue-50/60 ring-1 ring-blue-300'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
               >
                 <div className="mb-3 flex items-center justify-between px-1">
                   <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[colStatus]}`}>
@@ -362,10 +405,30 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     const overdue = isTaskOverdue(task);
                     const siblingTasks = periodTasks.filter((x) => x.clientId === task.clientId);
                     const missing = getMissingDependencies(task, siblingTasks);
+                    const isDragging = dragTaskId === task.id;
                     return (
                       <div
                         key={task.id}
-                        className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 hover:border-slate-300 transition-colors"
+                        draggable={canEdit}
+                        onDragStart={(e) => {
+                          if (!canEdit) return;
+                          e.dataTransfer.setData('text/plain', task.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDragTaskId(task.id);
+                        }}
+                        onDragEnd={() => {
+                          setDragTaskId(null);
+                          setDragOverCol(null);
+                        }}
+                        className={`rounded-lg border bg-white p-3 space-y-2 transition-all select-none ${
+                          isDragging
+                            ? 'border-blue-400 opacity-50 shadow-sm'
+                            : 'border-slate-200'
+                        } ${
+                          canEdit
+                            ? 'cursor-grab active:cursor-grabbing hover:border-slate-300'
+                            : 'hover:border-slate-300'
+                        }`}
                       >
                         <button
                           type="button"
@@ -387,18 +450,32 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
                           <span
                             className={`font-mono text-[11px] tabular-nums ${
-                              overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                              overdue
+                                ? 'font-semibold text-red-600'
+                                : task.status === 'Hoàn thành' &&
+                                  task.completedAt &&
+                                  task.dueDate &&
+                                  task.completedAt > task.dueDate
+                                ? 'font-semibold text-red-600'
+                                : task.status === 'Hoàn thành' && task.completedAt
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
                             }`}
                           >
-                            {formatDateVN(task.dueDate)}
+                            {task.status === 'Hoàn thành' && task.completedAt
+                              ? `Thực tế ${formatDateVN(task.completedAt).slice(0, 5)}`
+                              : formatDateVN(task.dueDate)}
                           </span>
                           {canEdit && (
                             <select
                               value={task.status}
+                              draggable={false}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onDragStart={(e) => e.preventDefault()}
                               onChange={(e) =>
                                 onQuickStatusChange(task, e.target.value as TaskStatus)
                               }
-                              className="h-6 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-700 focus:outline-none"
+                              className="h-6 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-700 focus:outline-none cursor-pointer"
                             >
                               {TASK_STATUSES.map((st) => (
                                 <option key={st} value={st}>
@@ -412,7 +489,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     );
                   })}
                   {items.length === 0 && (
-                    <p className="py-6 text-center text-xs text-slate-400">Trống</p>
+                    <p
+                      className={`py-6 text-center text-xs ${
+                        isOver ? 'font-medium text-blue-700' : 'text-slate-400'
+                      }`}
+                    >
+                      {isOver ? 'Thả thẻ vào đây' : 'Trống'}
+                    </p>
                   )}
                 </div>
               </div>

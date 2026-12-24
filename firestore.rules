@@ -117,6 +117,14 @@ service cloud.firestore {
       return listVal is list && listVal.size() <= maxLen && (listVal.size() == 0 || listVal[0] is number);
     }
 
+    function isBoundedStringList(listVal, maxLen) {
+      return listVal is list && listVal.size() <= maxLen && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 300));
+    }
+
+    function isOptionalHttpUrl(val) {
+      return val is string && val.size() <= 500 && (val == '' || val.matches('^https?://[^\\s]+$'));
+    }
+
     function isNonNegNumber(val) {
       return val is number && val >= 0 && val <= 10000000000000;
     }
@@ -280,6 +288,22 @@ service cloud.firestore {
         && data.focus is string && data.focus.size() <= 1500
         && data.goals is string && data.goals.size() <= 1500
         && data.blockers is string && data.blockers.size() <= 1500
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkflowStep(data) {
+      return data.order is number && data.order >= 1 && data.order <= 100
+        && data.phase is string && data.phase.size() >= 1 && data.phase.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.roleLabel is string && data.roleLabel.size() <= 120
+        && data.timing is string && data.timing.size() <= 120
+        && data.description is string && data.description.size() <= 3000
+        && isBoundedStringList(data.checklist, 20)
+        && isOptionalHttpUrl(data.referenceUrl)
+        && data.notes is string && data.notes.size() <= 1500
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.updatedByName is string && data.updatedByName.size() <= 120
         && data.createdAt is timestamp
@@ -639,6 +663,33 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(planId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /workflowSteps/{stepId} (Readable by all active staff; editable ONLY by Admin)
+    // -------------------------------------------------------------------------
+    match /workflowSteps/{stepId} {
+      allow get: if isValidId(stepId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.order >= 0;
+
+      allow create: if isAdmin()
+        && isValidId(stepId)
+        && incoming().keys().hasAll(['order', 'phase', 'title', 'roleLabel', 'timing', 'description', 'checklist', 'referenceUrl', 'notes', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['order', 'phase', 'title', 'roleLabel', 'timing', 'description', 'checklist', 'referenceUrl', 'notes', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
+        && isValidWorkflowStep(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(stepId)
+        && isValidWorkflowStep(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['order', 'phase', 'title', 'roleLabel', 'timing', 'description', 'checklist', 'referenceUrl', 'notes', 'updatedBy', 'updatedByName', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(stepId);
     }
   }
 }

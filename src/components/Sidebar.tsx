@@ -5,6 +5,7 @@ import {
   CalendarRange,
   CheckSquare,
   FileText,
+  GitBranch,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -71,6 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       label: 'Hệ thống',
       items: [
+        { id: 'workflow', label: 'Quy trình làm việc', icon: GitBranch },
         { id: 'catalog', label: 'Mẫu việc chuẩn', icon: BookOpen },
         ...(!isMember ? [{ id: 'team' as NavSection, label: 'Nhân sự', icon: Users }] : []),
         ...(isAdmin

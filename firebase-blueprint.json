@@ -216,6 +216,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "name", "role", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WorkflowStep": {
+      "title": "WorkflowStep",
+      "description": "Firm-wide standard operating procedure step readable by all active staff and editable only by Admin.",
+      "type": "object",
+      "properties": {
+        "order": { "type": "number" },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "roleLabel": { "type": "string", "maxLength": 120 },
+        "timing": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "checklist": { "type": "array" },
+        "referenceUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["order", "phase", "title", "roleLabel", "timing", "description", "checklist", "referenceUrl", "notes", "updatedBy", "updatedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -262,6 +283,10 @@
     "/accountInvites/{inviteEmail}": {
       "schema": { "$ref": "#/entities/AccountInvite" },
       "description": "Pre-authorized account invites keyed by lowercase Google email."
+    },
+    "/workflowSteps/{stepId}": {
+      "schema": { "$ref": "#/entities/WorkflowStep" },
+      "description": "Accounting firm standard operating procedure steps managed exclusively by Admin."
     }
   }
 }
