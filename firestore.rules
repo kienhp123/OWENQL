@@ -1,0 +1,541 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Identity & Validation Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 160 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isOptionalEmail(val) {
+      return val is string && val.size() <= 160 && (val == '' || val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'));
+    }
+
+    function isValidPeriodKey(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-(0[1-9]|1[0-2])$');
+    }
+
+    function isValidWeekKey(val) {
+      return val is string && val.size() == 8 && val.matches('^\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() <= 20 && (val == '' || val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email.lower() == 'trungkienkdt@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function userActive() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userActive() && userRole() == 'admin');
+    }
+
+    function isMemberOrAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userActive() && (userRole() == 'admin' || userRole() == 'member'));
+    }
+
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userActive());
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBoundedNumberList(listVal, maxLen) {
+      return listVal is list && listVal.size() <= maxLen && (listVal.size() == 0 || listVal[0] is number);
+    }
+
+    function isNonNegNumber(val) {
+      return val is number && val >= 0 && val <= 10000000000000;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserAccount(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidEmail(data.email)
+        && data.role in ['admin', 'member', 'viewer']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotifPrefs(data) {
+      return data.lastSeenAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 120
+        && isValidEmail(data.email)
+        && data.phone is string && data.phone.size() <= 30
+        && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.code is string && data.code.size() <= 30
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.taxCode is string && data.taxCode.size() >= 1 && data.taxCode.size() <= 30
+        && data.taxCycle in ['monthly', 'quarterly']
+        && data.contactName is string && data.contactName.size() <= 120
+        && data.contactPhone is string && data.contactPhone.size() <= 30
+        && isOptionalEmail(data.contactEmail)
+        && data.address is string && data.address.size() <= 300
+        && data.industry is string && data.industry.size() <= 120
+        && data.assigneeId is string && data.assigneeId.size() <= 128
+        && data.status in ['active', 'paused', 'closed']
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContract(data) {
+      return data.clientId is string && isValidId(data.clientId)
+        && data.contractNo is string && data.contractNo.size() >= 1 && data.contractNo.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isValidDateStr(data.signedDate)
+        && isValidDateStr(data.startDate)
+        && isValidDateStr(data.endDate)
+        && isNonNegNumber(data.serviceFee)
+        && data.billingCycle in ['monthly', 'quarterly', 'yearly']
+        && data.status in ['draft', 'active', 'expiring', 'expired']
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.clientId is string && isValidId(data.clientId)
+        && data.contractId is string && data.contractId.size() <= 128
+        && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 60
+        && isValidPeriodKey(data.periodKey)
+        && isValidDateStr(data.issueDate)
+        && isValidDateStr(data.dueDate)
+        && isNonNegNumber(data.amount)
+        && data.vatRate is number && data.vatRate >= 0 && data.vatRate <= 100
+        && isNonNegNumber(data.totalAmount)
+        && data.status in ['draft', 'issued', 'paid', 'overdue']
+        && isValidDateStr(data.paidDate)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.clientId is string && isValidId(data.clientId)
+        && isValidPeriodKey(data.periodKey)
+        && data.stepOrder is number && data.stepOrder >= 1 && data.stepOrder <= 50
+        && data.taskCode is string && data.taskCode.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.cycleLabel is string && data.cycleLabel.size() <= 80
+        && isValidDateStr(data.dueDate)
+        && data.assigneeId is string && data.assigneeId.size() <= 128
+        && data.priority in ['Cao', 'Trung bình', 'Thấp']
+        && data.status in ['Cần làm', 'Đang thực hiện', 'Chờ khách', 'Hoàn thành', 'Không áp dụng']
+        && data.waitingCustomer is bool
+        && isBoundedNumberList(data.dependsOnSteps, 5)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.completedAt is string && data.completedAt.size() <= 32
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTaskTemplate(data) {
+      return data.stepOrder is number && data.stepOrder >= 1 && data.stepOrder <= 50
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.cycle in ['monthly', 'monthly_only', 'quarterly_only']
+        && data.cycleLabel is string && data.cycleLabel.size() <= 80
+        && data.dueMonthOffset is number && (data.dueMonthOffset == 0 || data.dueMonthOffset == 1)
+        && data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31
+        && isBoundedNumberList(data.activeMonths, 12)
+        && isBoundedNumberList(data.dependsOnSteps, 5)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTaxRecord(data) {
+      return data.clientId is string && isValidId(data.clientId)
+        && isValidPeriodKey(data.periodKey)
+        && data.periodType in ['month', 'quarter']
+        && isNonNegNumber(data.vatEstimated)
+        && isNonNegNumber(data.vatPaid)
+        && isValidDateStr(data.vatPaidDate)
+        && isNonNegNumber(data.pitEstimated)
+        && isNonNegNumber(data.pitPaid)
+        && isValidDateStr(data.pitPaidDate)
+        && isNonNegNumber(data.citEstimated)
+        && isNonNegNumber(data.citPaid)
+        && isValidDateStr(data.citPaidDate)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklyPlan(data) {
+      return data.scope in ['general', 'member']
+        && isValidWeekKey(data.weekKey)
+        && data.memberId is string && data.memberId.size() <= 128
+        && isOptionalEmail(data.ownerEmail)
+        && data.focus is string && data.focus.size() <= 1500
+        && data.goals is string && data.goals.size() <= 1500
+        && data.blockers is string && data.blockers.size() <= 1500
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} (PII Isolated)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && incoming().keys().hasAll(['uid', 'name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidUserAccount(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && userId == request.auth.uid && incoming().uid == request.auth.uid && incoming().role == 'admin' && incoming().active == true)
+          || (userId == request.auth.uid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email && incoming().role == 'viewer' && incoming().active == true)
+          || isAdmin()
+        );
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']))
+          || (isOwner(userId) && incoming().role == existing().role && incoming().active == existing().active && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(prefId) && isOwner(userId)
+          && incoming().keys().hasAll(['lastSeenAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['lastSeenAt', 'updatedAt'])
+          && isValidNotifPrefs(incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(prefId) && isOwner(userId)
+          && isValidNotifPrefs(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /members/{memberId}
+    // -------------------------------------------------------------------------
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.name >= '';
+
+      allow create: if isAdmin()
+        && isValidId(memberId)
+        && incoming().keys().hasAll(['name', 'position', 'email', 'phone', 'color', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['name', 'position', 'email', 'phone', 'color', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidMember(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(memberId)
+        && isValidMember(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'position', 'email', 'phone', 'color', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /clients/{clientId}
+    // -------------------------------------------------------------------------
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['active', 'paused', 'closed'];
+
+      allow create: if isMemberOrAdmin()
+        && isValidId(clientId)
+        && incoming().keys().hasAll(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidClient(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isMemberOrAdmin()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'updatedAt']))
+          || (existing().status != 'closed' && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(clientId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /contracts/{contractId}
+    // -------------------------------------------------------------------------
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['draft', 'active', 'expiring', 'expired'];
+
+      allow create: if isMemberOrAdmin()
+        && isValidId(contractId)
+        && incoming().keys().hasAll(['clientId', 'contractNo', 'title', 'signedDate', 'startDate', 'endDate', 'serviceFee', 'billingCycle', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['clientId', 'contractNo', 'title', 'signedDate', 'startDate', 'endDate', 'serviceFee', 'billingCycle', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidContract(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+
+      allow update: if isMemberOrAdmin()
+        && isValidId(contractId)
+        && isValidContract(incoming())
+        && incoming().clientId == existing().clientId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['contractNo', 'title', 'signedDate', 'startDate', 'endDate', 'serviceFee', 'billingCycle', 'status', 'notes', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(contractId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /invoices/{invoiceId} (paid state locked for non-admins)
+    // -------------------------------------------------------------------------
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['draft', 'issued', 'paid', 'overdue'];
+
+      allow create: if isMemberOrAdmin()
+        && isValidId(invoiceId)
+        && incoming().keys().hasAll(['clientId', 'contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['clientId', 'contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidInvoice(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+
+      allow update: if isMemberOrAdmin()
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().clientId == existing().clientId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'updatedAt']))
+          || (existing().status != 'paid' && incoming().diff(existing()).affectedKeys().hasOnly(['contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /tasks/{taskId}
+    // -------------------------------------------------------------------------
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['Cần làm', 'Đang thực hiện', 'Chờ khách', 'Hoàn thành', 'Không áp dụng'];
+
+      allow create: if isMemberOrAdmin()
+        && isValidId(taskId)
+        && incoming().keys().hasAll(['clientId', 'periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'assigneeId', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['clientId', 'periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'assigneeId', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidTask(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+
+      allow update: if isMemberOrAdmin()
+        && isValidId(taskId)
+        && isValidTask(incoming())
+        && incoming().clientId == existing().clientId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'assigneeId', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'updatedAt']))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'waitingCustomer', 'priority', 'dueDate', 'assigneeId', 'notes', 'completedAt', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(taskId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /taskTemplates/{templateId}
+    // -------------------------------------------------------------------------
+    match /taskTemplates/{templateId} {
+      allow get: if isValidId(templateId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.cycle in ['monthly', 'monthly_only', 'quarterly_only'];
+
+      allow create: if isAdmin()
+        && isValidId(templateId)
+        && incoming().keys().hasAll(['stepOrder', 'code', 'title', 'cycle', 'cycleLabel', 'dueMonthOffset', 'dueDay', 'activeMonths', 'dependsOnSteps', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['stepOrder', 'code', 'title', 'cycle', 'cycleLabel', 'dueMonthOffset', 'dueDay', 'activeMonths', 'dependsOnSteps', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidTaskTemplate(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(templateId)
+        && isValidTaskTemplate(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['stepOrder', 'code', 'title', 'cycle', 'cycleLabel', 'dueMonthOffset', 'dueDay', 'activeMonths', 'dependsOnSteps', 'notes', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(templateId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /taxRecords/{recordId}
+    // -------------------------------------------------------------------------
+    match /taxRecords/{recordId} {
+      allow get: if isValidId(recordId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.periodType in ['month', 'quarter'];
+
+      allow create: if isMemberOrAdmin()
+        && isValidId(recordId)
+        && incoming().keys().hasAll(['clientId', 'periodKey', 'periodType', 'vatEstimated', 'vatPaid', 'vatPaidDate', 'pitEstimated', 'pitPaid', 'pitPaidDate', 'citEstimated', 'citPaid', 'citPaidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['clientId', 'periodKey', 'periodType', 'vatEstimated', 'vatPaid', 'vatPaidDate', 'pitEstimated', 'pitPaid', 'pitPaidDate', 'citEstimated', 'citPaid', 'citPaidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidTaxRecord(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+
+      allow update: if isMemberOrAdmin()
+        && isValidId(recordId)
+        && isValidTaxRecord(incoming())
+        && incoming().clientId == existing().clientId
+        && incoming().periodKey == existing().periodKey
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['periodType', 'vatEstimated', 'vatPaid', 'vatPaidDate', 'pitEstimated', 'pitPaid', 'pitPaidDate', 'citEstimated', 'citPaid', 'citPaidDate', 'notes', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /weeklyPlans/{planId}
+    // -------------------------------------------------------------------------
+    match /weeklyPlans/{planId} {
+      allow get: if isValidId(planId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.scope in ['general', 'member'];
+
+      allow create: if isMemberOrAdmin()
+        && isValidId(planId)
+        && incoming().keys().hasAll(['scope', 'weekKey', 'memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['scope', 'weekKey', 'memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
+        && isValidWeeklyPlan(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (incoming().scope == 'member' && incoming().ownerEmail == request.auth.token.email)
+          || incoming().scope == 'general'
+        );
+
+      allow update: if isMemberOrAdmin()
+        && isValidId(planId)
+        && isValidWeeklyPlan(incoming())
+        && incoming().scope == existing().scope
+        && incoming().weekKey == existing().weekKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
+          || (existing().scope == 'member' && existing().ownerEmail == request.auth.token.email && incoming().ownerEmail == existing().ownerEmail && incoming().diff(existing()).affectedKeys().hasOnly(['focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
+          || (existing().scope == 'general' && incoming().diff(existing()).affectedKeys().hasOnly(['focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+  }
+}

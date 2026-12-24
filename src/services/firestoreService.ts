@@ -1,0 +1,1408 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
+import {
+  AccountingTask,
+  AuthUser,
+  ClientCompany,
+  Contract,
+  Invoice,
+  Member,
+  TaskStatus,
+  TaskTemplate,
+  TaxRecord,
+  UserRole,
+  WeeklyPlan,
+} from '../types';
+import {
+  computeDueDate,
+  DEFAULT_ACCOUNTING_TEMPLATES,
+  isTemplateActiveForClient,
+  makeSafeDocId,
+} from '../utils/accounting';
+
+function tsToIso(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === 'string') return value;
+  return new Date().toISOString();
+}
+
+function clampStr(value: unknown, max: number): string {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+function clampNum(value: unknown, min = 0, max = 10_000_000_000_000): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, n));
+}
+
+// ---------------------------------------------------------------------------
+// Auth User Profile & Roles
+// ---------------------------------------------------------------------------
+export async function ensureUserAccount(firebaseUser: {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+}): Promise<AuthUser> {
+  const path = `users/${firebaseUser.uid}`;
+  const ref = doc(db, 'users', firebaseUser.uid);
+  const email = (firebaseUser.email || '').trim().toLowerCase();
+  const name = clampStr(firebaseUser.displayName || email.split('@')[0] || 'Người dùng', 120);
+  const isBootAdmin = email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        id: snap.id,
+        uid: data.uid,
+        name: data.name,
+        email: data.email,
+        role: data.role as UserRole,
+        active: Boolean(data.active),
+        createdAt: tsToIso(data.createdAt),
+        updatedAt: tsToIso(data.updatedAt),
+      };
+    }
+
+    const role: UserRole = isBootAdmin ? 'admin' : 'viewer';
+    await setDoc(ref, {
+      uid: firebaseUser.uid,
+      name,
+      email,
+      role,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const created = await getDoc(ref);
+    const d = created.data() || {};
+    return {
+      id: firebaseUser.uid,
+      uid: firebaseUser.uid,
+      name: d.name || name,
+      email: d.email || email,
+      role: (d.role || role) as UserRole,
+      active: d.active !== false,
+      createdAt: tsToIso(d.createdAt),
+      updatedAt: tsToIso(d.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeUsers(
+  onData: (users: AuthUser[]) => void,
+  onError?: (err: Error) => void
+) {
+  const q = query(collection(db, 'users'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: AuthUser[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          uid: data.uid || d.id,
+          name: data.name || '',
+          email: data.email || '',
+          role: data.role || 'viewer',
+          active: data.active !== false,
+          createdAt: tsToIso(data.createdAt),
+          updatedAt: tsToIso(data.updatedAt),
+        };
+      });
+      onData(rows.sort((a, b) => a.name.localeCompare(b.name, 'vi')));
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'users');
+    }
+  );
+}
+
+export async function updateUserAccess(
+  userId: string,
+  payload: { name: string; role: UserRole; active: boolean }
+) {
+  const path = `users/${userId}`;
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      name: clampStr(payload.name, 120),
+      role: payload.role,
+      active: payload.active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchNotifLastSeen(uid: string): Promise<string | null> {
+  const path = `users/${uid}/preferences/notifications`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'preferences', 'notifications'));
+    if (!snap.exists()) return null;
+    return tsToIso(snap.data().lastSeenAt);
+  } catch {
+    return null;
+  }
+}
+
+export async function markNotificationsSeen(uid: string) {
+  const path = `users/${uid}/preferences/notifications`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'preferences', 'notifications'), {
+      lastSeenAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Generic Subscriptions (bounded by limit)
+// ---------------------------------------------------------------------------
+export function subscribeMembers(
+  onData: (rows: Member[]) => void,
+  onError?: (err: Error) => void
+) {
+  const q = query(collection(db, 'members'), where('name', '>=', ''), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              name: x.name || '',
+              position: x.position || '',
+              email: x.email || '',
+              phone: x.phone || '',
+              color: x.color || '#1d4ed8',
+              createdBy: x.createdBy || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as Member;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+      );
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'members');
+    }
+  );
+}
+
+export function subscribeClients(onData: (rows: ClientCompany[]) => void) {
+  const q = query(collection(db, 'clients'), where('status', 'in', ['active', 'paused', 'closed']), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              code: x.code || '',
+              name: x.name || '',
+              taxCode: x.taxCode || '',
+              taxCycle: x.taxCycle === 'monthly' ? 'monthly' : 'quarterly',
+              contactName: x.contactName || '',
+              contactPhone: x.contactPhone || '',
+              contactEmail: x.contactEmail || '',
+              address: x.address || '',
+              industry: x.industry || '',
+              assigneeId: x.assigneeId || '',
+              status: x.status || 'active',
+              notes: x.notes || '',
+              createdBy: x.createdBy || '',
+              createdByName: x.createdByName || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as ClientCompany;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'clients')
+  );
+}
+
+export function subscribeContracts(onData: (rows: Contract[]) => void) {
+  const q = query(
+    collection(db, 'contracts'),
+    where('status', 'in', ['draft', 'active', 'expiring', 'expired']),
+    limit(300)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              clientId: x.clientId || '',
+              contractNo: x.contractNo || '',
+              title: x.title || '',
+              signedDate: x.signedDate || '',
+              startDate: x.startDate || '',
+              endDate: x.endDate || '',
+              serviceFee: Number(x.serviceFee) || 0,
+              billingCycle: x.billingCycle || 'monthly',
+              status: x.status || 'active',
+              notes: x.notes || '',
+              createdBy: x.createdBy || '',
+              createdByName: x.createdByName || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as Contract;
+          })
+          .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''))
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'contracts')
+  );
+}
+
+export function subscribeInvoices(onData: (rows: Invoice[]) => void) {
+  const q = query(
+    collection(db, 'invoices'),
+    where('status', 'in', ['draft', 'issued', 'paid', 'overdue']),
+    limit(400)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              clientId: x.clientId || '',
+              contractId: x.contractId || '',
+              invoiceNo: x.invoiceNo || '',
+              periodKey: x.periodKey || '',
+              issueDate: x.issueDate || '',
+              dueDate: x.dueDate || '',
+              amount: Number(x.amount) || 0,
+              vatRate: Number(x.vatRate) || 0,
+              totalAmount: Number(x.totalAmount) || 0,
+              status: x.status || 'draft',
+              paidDate: x.paidDate || '',
+              notes: x.notes || '',
+              createdBy: x.createdBy || '',
+              createdByName: x.createdByName || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as Invoice;
+          })
+          .sort((a, b) => (b.periodKey || '').localeCompare(a.periodKey || ''))
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'invoices')
+  );
+}
+
+export function subscribeTasks(onData: (rows: AccountingTask[]) => void) {
+  const q = query(
+    collection(db, 'tasks'),
+    where('status', 'in', ['Cần làm', 'Đang thực hiện', 'Chờ khách', 'Hoàn thành', 'Không áp dụng']),
+    limit(600)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              clientId: x.clientId || '',
+              periodKey: x.periodKey || '',
+              stepOrder: Number(x.stepOrder) || 1,
+              taskCode: x.taskCode || '',
+              title: x.title || '',
+              cycleLabel: x.cycleLabel || '',
+              dueDate: x.dueDate || '',
+              assigneeId: x.assigneeId || '',
+              priority: x.priority || 'Trung bình',
+              status: (x.status as TaskStatus) || 'Cần làm',
+              waitingCustomer: Boolean(x.waitingCustomer),
+              dependsOnSteps: Array.isArray(x.dependsOnSteps) ? x.dependsOnSteps.map(Number) : [],
+              notes: x.notes || '',
+              completedAt: x.completedAt || '',
+              createdBy: x.createdBy || '',
+              createdByName: x.createdByName || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as AccountingTask;
+          })
+          .sort((a, b) => a.stepOrder - b.stepOrder)
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'tasks')
+  );
+}
+
+export function subscribeTaskTemplates(onData: (rows: TaskTemplate[]) => void) {
+  const q = query(
+    collection(db, 'taskTemplates'),
+    where('cycle', 'in', ['monthly', 'monthly_only', 'quarterly_only']),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              stepOrder: Number(x.stepOrder) || 1,
+              code: x.code || '',
+              title: x.title || '',
+              cycle: x.cycle || 'monthly',
+              cycleLabel: x.cycleLabel || '',
+              dueMonthOffset: Number(x.dueMonthOffset) === 0 ? 0 : 1,
+              dueDay: Number(x.dueDay) || 5,
+              activeMonths: Array.isArray(x.activeMonths) ? x.activeMonths.map(Number) : [],
+              dependsOnSteps: Array.isArray(x.dependsOnSteps) ? x.dependsOnSteps.map(Number) : [],
+              notes: x.notes || '',
+              createdBy: x.createdBy || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as TaskTemplate;
+          })
+          .sort((a, b) => a.stepOrder - b.stepOrder)
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'taskTemplates')
+  );
+}
+
+export function subscribeTaxRecords(onData: (rows: TaxRecord[]) => void) {
+  const q = query(
+    collection(db, 'taxRecords'),
+    where('periodType', 'in', ['month', 'quarter']),
+    limit(400)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              clientId: x.clientId || '',
+              periodKey: x.periodKey || '',
+              periodType: x.periodType === 'quarter' ? 'quarter' : 'month',
+              vatEstimated: Number(x.vatEstimated) || 0,
+              vatPaid: Number(x.vatPaid) || 0,
+              vatPaidDate: x.vatPaidDate || '',
+              pitEstimated: Number(x.pitEstimated) || 0,
+              pitPaid: Number(x.pitPaid) || 0,
+              pitPaidDate: x.pitPaidDate || '',
+              citEstimated: Number(x.citEstimated) || 0,
+              citPaid: Number(x.citPaid) || 0,
+              citPaidDate: x.citPaidDate || '',
+              notes: x.notes || '',
+              createdBy: x.createdBy || '',
+              createdByName: x.createdByName || '',
+              createdAt: tsToIso(x.createdAt),
+              updatedAt: tsToIso(x.updatedAt),
+            } as TaxRecord;
+          })
+          .sort((a, b) => (b.periodKey || '').localeCompare(a.periodKey || ''))
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'taxRecords')
+  );
+}
+
+export function subscribeWeeklyPlans(onData: (rows: WeeklyPlan[]) => void) {
+  const q = query(collection(db, 'weeklyPlans'), where('scope', 'in', ['general', 'member']), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            scope: x.scope === 'member' ? 'member' : 'general',
+            weekKey: x.weekKey || '',
+            memberId: x.memberId || '',
+            ownerEmail: x.ownerEmail || '',
+            focus: x.focus || '',
+            goals: x.goals || '',
+            blockers: x.blockers || '',
+            updatedBy: x.updatedBy || '',
+            updatedByName: x.updatedByName || '',
+            createdAt: tsToIso(x.createdAt),
+            updatedAt: tsToIso(x.updatedAt),
+          } as WeeklyPlan;
+        })
+      );
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'weeklyPlans')
+  );
+}
+
+// ---------------------------------------------------------------------------
+// CRUD Operations
+// ---------------------------------------------------------------------------
+export async function saveMember(
+  actor: AuthUser,
+  payload: Omit<Member, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || makeSafeDocId('mb', payload.name);
+  const path = `members/${docId}`;
+  try {
+    const clean = {
+      name: clampStr(payload.name, 120),
+      position: clampStr(payload.position, 120),
+      email: clampStr(payload.email, 160).toLowerCase(),
+      phone: clampStr(payload.phone, 30),
+      color: /^#[0-9a-fA-F]{6}$/.test(payload.color) ? payload.color : '#1d4ed8',
+    };
+    if (id) {
+      await updateDoc(doc(db, 'members', id), { ...clean, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(doc(db, 'members', docId), {
+        ...clean,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function removeMember(id: string) {
+  try {
+    await deleteDoc(doc(db, 'members', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `members/${id}`);
+  }
+}
+
+export async function saveClient(
+  actor: AuthUser,
+  payload: Omit<ClientCompany, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || makeSafeDocId('cty', payload.code || payload.taxCode);
+  const path = `clients/${docId}`;
+  try {
+    const clean = {
+      code: clampStr(payload.code, 30),
+      name: clampStr(payload.name, 200),
+      taxCode: clampStr(payload.taxCode, 30),
+      taxCycle: payload.taxCycle,
+      contactName: clampStr(payload.contactName, 120),
+      contactPhone: clampStr(payload.contactPhone, 30),
+      contactEmail: clampStr(payload.contactEmail, 160),
+      address: clampStr(payload.address, 300),
+      industry: clampStr(payload.industry, 120),
+      assigneeId: clampStr(payload.assigneeId, 128),
+      status: payload.status,
+      notes: clampStr(payload.notes, 2000),
+    };
+    if (id) {
+      await updateDoc(doc(db, 'clients', id), { ...clean, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(doc(db, 'clients', docId), {
+        ...clean,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function removeClient(id: string) {
+  try {
+    await deleteDoc(doc(db, 'clients', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `clients/${id}`);
+  }
+}
+
+export async function saveContract(
+  actor: AuthUser,
+  payload: Omit<Contract, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || makeSafeDocId('hd', payload.contractNo);
+  const path = `contracts/${docId}`;
+  try {
+    const clean = {
+      contractNo: clampStr(payload.contractNo, 60),
+      title: clampStr(payload.title, 200),
+      signedDate: clampStr(payload.signedDate, 20),
+      startDate: clampStr(payload.startDate, 20),
+      endDate: clampStr(payload.endDate, 20),
+      serviceFee: clampNum(payload.serviceFee),
+      billingCycle: payload.billingCycle,
+      status: payload.status,
+      notes: clampStr(payload.notes, 2000),
+    };
+    if (id) {
+      await updateDoc(doc(db, 'contracts', id), { ...clean, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(doc(db, 'contracts', docId), {
+        clientId: payload.clientId,
+        ...clean,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function removeContract(id: string) {
+  try {
+    await deleteDoc(doc(db, 'contracts', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `contracts/${id}`);
+  }
+}
+
+export async function saveInvoice(
+  actor: AuthUser,
+  payload: Omit<Invoice, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || makeSafeDocId('inv', payload.invoiceNo);
+  const path = `invoices/${docId}`;
+  try {
+    const amount = clampNum(payload.amount);
+    const vatRate = clampNum(payload.vatRate, 0, 100);
+    const totalAmount = Math.round(amount * (1 + vatRate / 100));
+    const clean = {
+      contractId: clampStr(payload.contractId, 128),
+      invoiceNo: clampStr(payload.invoiceNo, 60),
+      periodKey: clampStr(payload.periodKey, 7),
+      issueDate: clampStr(payload.issueDate, 20),
+      dueDate: clampStr(payload.dueDate, 20),
+      amount,
+      vatRate,
+      totalAmount,
+      status: payload.status,
+      paidDate: clampStr(payload.paidDate, 20),
+      notes: clampStr(payload.notes, 2000),
+    };
+    if (id) {
+      await updateDoc(doc(db, 'invoices', id), { ...clean, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(doc(db, 'invoices', docId), {
+        clientId: payload.clientId,
+        ...clean,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function removeInvoice(id: string) {
+  try {
+    await deleteDoc(doc(db, 'invoices', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `invoices/${id}`);
+  }
+}
+
+export async function saveTask(
+  actor: AuthUser,
+  payload: Omit<AccountingTask, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>,
+  id?: string,
+  isAdmin = false
+) {
+  const docId =
+    id || `tk_${payload.clientId}_${payload.periodKey.replace('-', '')}_s${payload.stepOrder}`;
+  const path = `tasks/${docId}`;
+  try {
+    const completedAt =
+      payload.status === 'Hoàn thành'
+        ? payload.completedAt || new Date().toISOString().slice(0, 10)
+        : '';
+    const waitingCustomer = payload.status === 'Chờ khách' ? true : Boolean(payload.waitingCustomer);
+    if (id) {
+      const updatePayload: Record<string, unknown> = {
+        status: payload.status,
+        waitingCustomer,
+        priority: payload.priority,
+        dueDate: clampStr(payload.dueDate, 20),
+        assigneeId: clampStr(payload.assigneeId, 128),
+        notes: clampStr(payload.notes, 2000),
+        completedAt,
+        updatedAt: serverTimestamp(),
+      };
+      if (isAdmin) {
+        updatePayload.periodKey = payload.periodKey;
+        updatePayload.stepOrder = clampNum(payload.stepOrder, 1, 50);
+        updatePayload.taskCode = clampStr(payload.taskCode, 40);
+        updatePayload.title = clampStr(payload.title, 240);
+        updatePayload.cycleLabel = clampStr(payload.cycleLabel, 80);
+        updatePayload.dependsOnSteps = (payload.dependsOnSteps || []).slice(0, 5);
+      }
+      await updateDoc(doc(db, 'tasks', id), updatePayload);
+    } else {
+      await setDoc(doc(db, 'tasks', docId), {
+        clientId: payload.clientId,
+        periodKey: payload.periodKey,
+        stepOrder: clampNum(payload.stepOrder, 1, 50),
+        taskCode: clampStr(payload.taskCode, 40),
+        title: clampStr(payload.title, 240),
+        cycleLabel: clampStr(payload.cycleLabel, 80),
+        dueDate: clampStr(payload.dueDate, 20),
+        assigneeId: clampStr(payload.assigneeId, 128),
+        priority: payload.priority,
+        status: payload.status,
+        waitingCustomer,
+        dependsOnSteps: (payload.dependsOnSteps || []).slice(0, 5),
+        notes: clampStr(payload.notes, 2000),
+        completedAt,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function quickUpdateTaskStatus(
+  task: AccountingTask,
+  newStatus: TaskStatus,
+  waitingCustomer?: boolean
+) {
+  const path = `tasks/${task.id}`;
+  try {
+    const isWait =
+      typeof waitingCustomer === 'boolean'
+        ? waitingCustomer
+        : newStatus === 'Chờ khách';
+    await updateDoc(doc(db, 'tasks', task.id), {
+      status: newStatus,
+      waitingCustomer: isWait,
+      completedAt: newStatus === 'Hoàn thành' ? new Date().toISOString().slice(0, 10) : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeTask(id: string) {
+  try {
+    await deleteDoc(doc(db, 'tasks', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `tasks/${id}`);
+  }
+}
+
+export async function saveTaskTemplate(
+  actor: AuthUser,
+  payload: Omit<TaskTemplate, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || `tpl_step_${payload.stepOrder}_${Date.now().toString(36)}`;
+  const path = `taskTemplates/${docId}`;
+  try {
+    const clean = {
+      stepOrder: clampNum(payload.stepOrder, 1, 50),
+      code: clampStr(payload.code, 40),
+      title: clampStr(payload.title, 240),
+      cycle: payload.cycle,
+      cycleLabel: clampStr(payload.cycleLabel, 80),
+      dueMonthOffset: payload.dueMonthOffset === 0 ? 0 : 1,
+      dueDay: clampNum(payload.dueDay, 1, 31),
+      activeMonths: (payload.activeMonths || []).slice(0, 12),
+      dependsOnSteps: (payload.dependsOnSteps || []).slice(0, 5),
+      notes: clampStr(payload.notes, 2000),
+    };
+    if (id) {
+      await updateDoc(doc(db, 'taskTemplates', id), { ...clean, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(doc(db, 'taskTemplates', docId), {
+        ...clean,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function removeTaskTemplate(id: string) {
+  try {
+    await deleteDoc(doc(db, 'taskTemplates', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `taskTemplates/${id}`);
+  }
+}
+
+export async function seedDefaultTaskTemplates(actor: AuthUser) {
+  const batch = writeBatch(db);
+  for (const tpl of DEFAULT_ACCOUNTING_TEMPLATES) {
+    const ref = doc(db, 'taskTemplates', `tpl_std_${tpl.stepOrder}`);
+    batch.set(ref, {
+      ...tpl,
+      createdBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'taskTemplates');
+  }
+}
+
+/**
+ * Generates standard recurring workflow tasks for one or more clients in periodKey (month T).
+ * Skips tasks that already exist for (clientId, periodKey, stepOrder).
+ */
+export async function generatePeriodTasksForClients(
+  actor: AuthUser,
+  targetClients: ClientCompany[],
+  templates: TaskTemplate[],
+  existingTasks: AccountingTask[],
+  periodKey: string
+): Promise<number> {
+  const sourceTemplates =
+    templates.length > 0
+      ? templates
+      : DEFAULT_ACCOUNTING_TEMPLATES.map((t, idx) => ({
+          ...t,
+          id: `std_${idx + 1}`,
+          createdBy: actor.uid,
+          createdAt: '',
+          updatedAt: '',
+        }));
+
+  const existingKeys = new Set(
+    existingTasks.map((t) => `${t.clientId}__${t.periodKey}__${t.stepOrder}`)
+  );
+
+  let batch = writeBatch(db);
+  let count = 0;
+  let inBatch = 0;
+
+  for (const client of targetClients) {
+    if (client.status === 'closed') continue;
+    for (const tpl of sourceTemplates) {
+      const key = `${client.id}__${periodKey}__${tpl.stepOrder}`;
+      if (existingKeys.has(key)) continue;
+
+      const active = isTemplateActiveForClient(tpl, client.taxCycle, periodKey);
+      const dueDate = computeDueDate(periodKey, tpl.dueMonthOffset, tpl.dueDay);
+      const taskId = `tk_${client.id}_${periodKey.replace('-', '')}_s${tpl.stepOrder}`;
+
+      batch.set(doc(db, 'tasks', taskId), {
+        clientId: client.id,
+        periodKey,
+        stepOrder: tpl.stepOrder,
+        taskCode: clampStr(tpl.code, 40),
+        title: clampStr(tpl.title, 240),
+        cycleLabel: clampStr(tpl.cycleLabel, 80),
+        dueDate,
+        assigneeId: clampStr(client.assigneeId, 128),
+        priority: tpl.stepOrder === 2 || tpl.stepOrder === 5 || tpl.stepOrder === 6 || tpl.stepOrder === 7 ? 'Cao' : 'Trung bình',
+        status: active ? 'Cần làm' : 'Không áp dụng',
+        waitingCustomer: false,
+        dependsOnSteps: (tpl.dependsOnSteps || []).slice(0, 5),
+        notes: clampStr(
+          active ? tpl.notes : `Tự động chuyển Không áp dụng cho kỳ ${periodKey} (DN khai ${client.taxCycle === 'monthly' ? 'tháng' : 'quý'}).`,
+          2000
+        ),
+        completedAt: '',
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      count++;
+      inBatch++;
+      if (inBatch >= 400) {
+        await batch.commit();
+        batch = writeBatch(db);
+        inBatch = 0;
+      }
+    }
+  }
+
+  if (inBatch > 0) {
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'tasks');
+    }
+  }
+  return count;
+}
+
+export async function saveTaxRecord(
+  actor: AuthUser,
+  payload: Omit<TaxRecord, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>,
+  id?: string
+) {
+  const docId = id || `tax_${payload.clientId}_${payload.periodKey.replace('-', '')}`;
+  const path = `taxRecords/${docId}`;
+  try {
+    const clean = {
+      periodType: payload.periodType,
+      vatEstimated: clampNum(payload.vatEstimated),
+      vatPaid: clampNum(payload.vatPaid),
+      vatPaidDate: clampStr(payload.vatPaidDate, 20),
+      pitEstimated: clampNum(payload.pitEstimated),
+      pitPaid: clampNum(payload.pitPaid),
+      pitPaidDate: clampStr(payload.pitPaidDate, 20),
+      citEstimated: clampNum(payload.citEstimated),
+      citPaid: clampNum(payload.citPaid),
+      citPaidDate: clampStr(payload.citPaidDate, 20),
+      notes: clampStr(payload.notes, 2000),
+    };
+    const existingSnap = await getDoc(doc(db, 'taxRecords', docId));
+    if (existingSnap.exists()) {
+      await updateDoc(doc(db, 'taxRecords', docId), { ...clean, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(doc(db, 'taxRecords', docId), {
+        clientId: payload.clientId,
+        periodKey: payload.periodKey,
+        ...clean,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeTaxRecord(id: string) {
+  try {
+    await deleteDoc(doc(db, 'taxRecords', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `taxRecords/${id}`);
+  }
+}
+
+export async function saveWeeklyPlan(
+  actor: AuthUser,
+  payload: {
+    scope: 'general' | 'member';
+    weekKey: string;
+    memberId: string;
+    ownerEmail: string;
+    focus: string;
+    goals: string;
+    blockers: string;
+  }
+) {
+  const docId =
+    payload.scope === 'general'
+      ? `plan_general_${payload.weekKey}`
+      : `plan_${payload.memberId || 'self'}_${payload.weekKey}`;
+  const path = `weeklyPlans/${docId}`;
+  try {
+    const snap = await getDoc(doc(db, 'weeklyPlans', docId));
+    if (snap.exists()) {
+      await updateDoc(doc(db, 'weeklyPlans', docId), {
+        focus: clampStr(payload.focus, 1500),
+        goals: clampStr(payload.goals, 1500),
+        blockers: clampStr(payload.blockers, 1500),
+        updatedBy: actor.uid,
+        updatedByName: clampStr(actor.name, 120),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'weeklyPlans', docId), {
+        scope: payload.scope,
+        weekKey: payload.weekKey,
+        memberId: clampStr(payload.memberId, 128),
+        ownerEmail: clampStr(payload.ownerEmail, 160).toLowerCase(),
+        focus: clampStr(payload.focus, 1500),
+        goals: clampStr(payload.goals, 1500),
+        blockers: clampStr(payload.blockers, 1500),
+        updatedBy: actor.uid,
+        updatedByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Explicit user-triggered sample data loader (creates <= 10 docs per collection so admin can
+ * immediately experience the accounting workflow, contracts, invoices, and tax tracking).
+ */
+export async function seedAccountingDemoData(actor: AuthUser, periodKey: string) {
+  try {
+    // 1. Seed standard task templates first
+    await seedDefaultTaskTemplates(actor);
+
+    // 2. Seed 3 accountants
+    const staff = [
+      {
+        id: 'mb_minh_anh',
+        name: 'Nguyễn Minh Anh',
+        position: 'Kế toán trưởng',
+        email: 'minhanh@soketoan.vn',
+        phone: '0904112233',
+        color: '#1d4ed8',
+      },
+      {
+        id: 'mb_duc_huy',
+        name: 'Trần Đức Huy',
+        position: 'Kế toán tổng hợp',
+        email: 'duchuy@soketoan.vn',
+        phone: '0912334455',
+        color: '#0f766e',
+      },
+      {
+        id: 'mb_thu_ha',
+        name: 'Lê Thu Hà',
+        position: 'Kế toán thuế',
+        email: 'thuha@soketoan.vn',
+        phone: '0987665544',
+        color: '#b45309',
+      },
+    ];
+    const b1 = writeBatch(db);
+    for (const s of staff) {
+      b1.set(doc(db, 'members', s.id), {
+        name: s.name,
+        position: s.position,
+        email: s.email,
+        phone: s.phone,
+        color: s.color,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 3. Seed 4 sample client companies (mix of monthly and quarterly filers)
+    const sampleClients: Omit<ClientCompany, 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>[] = [
+      {
+        id: 'cty_haiphong_log',
+        code: 'KH-001',
+        name: 'Công ty TNHH Logistics Biển Đông',
+        taxCode: '0201849201',
+        taxCycle: 'monthly',
+        contactName: 'Phạm Quang Vinh',
+        contactPhone: '0903221100',
+        contactEmail: 'vinh@biendonglog.vn',
+        address: 'Số 18 Lê Hồng Phong, Ngô Quyền, Hải Phòng',
+        industry: 'Vận tải & Logistics',
+        assigneeId: 'mb_minh_anh',
+        status: 'active',
+        notes: 'Doanh nghiệp khai thuế GTGT theo tháng, phát sinh nhiều hóa đơn vận tải quốc tế.',
+      },
+      {
+        id: 'cty_namviet_tech',
+        code: 'KH-002',
+        name: 'Công ty Cổ phần Công nghệ Nam Việt',
+        taxCode: '0109283746',
+        taxCycle: 'quarterly',
+        contactName: 'Vũ Hoàng Yến',
+        contactPhone: '0915889900',
+        contactEmail: 'yen.vu@namviettech.vn',
+        address: 'Tầng 5, 102 Duy Tân, Cầu Giấy, Hà Nội',
+        industry: 'Phần mềm & CNTT',
+        assigneeId: 'mb_duc_huy',
+        status: 'active',
+        notes: 'DN khai thuế GTGT theo quý, có 28 nhân sự đóng BHXH và quyết toán TNCN hàng quý.',
+      },
+      {
+        id: 'cty_anhduong_mfg',
+        code: 'KH-003',
+        name: 'Công ty TNHH Cơ khí Ánh Dương',
+        taxCode: '0316472819',
+        taxCycle: 'monthly',
+        contactName: 'Đỗ Văn Thắng',
+        contactPhone: '0989112299',
+        contactEmail: 'thang@anhduongmfg.vn',
+        address: 'Lô C4, KCN Tân Bình, TP. Hồ Chí Minh',
+        industry: 'Sản xuất cơ khí',
+        assigneeId: 'mb_thu_ha',
+        status: 'active',
+        notes: 'Cần đối chiếu kho nguyên vật liệu và giá thành sản xuất trước ngày 15.',
+      },
+      {
+        id: 'cty_saomai_trade',
+        code: 'KH-004',
+        name: 'Công ty TNHH Thương mại Sao Mai',
+        taxCode: '0401928371',
+        taxCycle: 'quarterly',
+        contactName: 'Hoàng Ngọc Lan',
+        contactPhone: '0935445566',
+        contactEmail: 'lan@saomaitrade.vn',
+        address: '72 Nguyễn Văn Linh, Hải Châu, Đà Nẵng',
+        industry: 'Thương mại xuất nhập khẩu',
+        assigneeId: 'mb_duc_huy',
+        status: 'active',
+        notes: 'Khai quý; theo dõi kỹ công nợ và tờ khai hải quan nhập khẩu.',
+      },
+    ];
+    for (const c of sampleClients) {
+      const { id, ...rest } = c;
+      b1.set(doc(db, 'clients', id), {
+        ...rest,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await b1.commit();
+
+    // 4. Create contracts, invoices, tax records & recurring tasks AFTER clients exist
+    const b2 = writeBatch(db);
+    const contractsData = [
+      {
+        id: 'hd_biendong_2026',
+        clientId: 'cty_haiphong_log',
+        contractNo: '01/2026/HĐKT',
+        title: 'Dịch vụ kế toán thuế trọn gói 2026',
+        signedDate: '2026-01-02',
+        startDate: '2026-01-01',
+        endDate: '2026-12-31',
+        serviceFee: 8500000,
+        billingCycle: 'monthly',
+        status: 'expiring',
+        notes: 'Tái ký phụ lục năm 2027 trước 31/12.',
+      },
+      {
+        id: 'hd_namviet_2026',
+        clientId: 'cty_namviet_tech',
+        contractNo: '02/2026/HĐKT',
+        title: 'Dịch vụ kế toán, lương & BHXH',
+        signedDate: '2026-02-10',
+        startDate: '2026-02-01',
+        endDate: '2027-01-31',
+        serviceFee: 12000000,
+        billingCycle: 'quarterly',
+        status: 'active',
+        notes: 'Thanh toán đầu mỗi quý.',
+      },
+      {
+        id: 'hd_anhduong_2026',
+        clientId: 'cty_anhduong_mfg',
+        contractNo: '03/2026/HĐKT',
+        title: 'Dịch vụ kế toán sản xuất & báo cáo tài chính',
+        signedDate: '2026-03-01',
+        startDate: '2026-03-01',
+        endDate: '2027-02-28',
+        serviceFee: 15000000,
+        billingCycle: 'monthly',
+        status: 'active',
+        notes: 'Bao gồm tính giá thành sản xuất hàng tháng.',
+      },
+      {
+        id: 'hd_saomai_2026',
+        clientId: 'cty_saomai_trade',
+        contractNo: '04/2026/HĐKT',
+        title: 'Dịch vụ kê khai thuế quý & tư vấn XNK',
+        signedDate: '2026-01-15',
+        startDate: '2026-01-15',
+        endDate: '2027-01-14',
+        serviceFee: 6500000,
+        billingCycle: 'quarterly',
+        status: 'active',
+        notes: '',
+      },
+    ];
+    for (const ct of contractsData) {
+      const { id, ...rest } = ct;
+      b2.set(doc(db, 'contracts', id), {
+        ...rest,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const invoicesData = [
+      {
+        id: 'inv_biendong_demo',
+        clientId: 'cty_haiphong_log',
+        contractId: 'hd_biendong_2026',
+        invoiceNo: 'HĐ-00124',
+        periodKey,
+        issueDate: `${periodKey}-01`,
+        dueDate: `${periodKey}-15`,
+        amount: 8500000,
+        vatRate: 8,
+        totalAmount: 9180000,
+        status: 'paid',
+        paidDate: `${periodKey}-10`,
+        notes: 'Đã nhận chuyển khoản qua VCB.',
+      },
+      {
+        id: 'inv_namviet_demo',
+        clientId: 'cty_namviet_tech',
+        contractId: 'hd_namviet_2026',
+        invoiceNo: 'HĐ-00125',
+        periodKey,
+        issueDate: `${periodKey}-02`,
+        dueDate: `${periodKey}-20`,
+        amount: 12000000,
+        vatRate: 8,
+        totalAmount: 12960000,
+        status: 'issued',
+        paidDate: '',
+        notes: 'Chờ kế toán khách xác nhận thanh toán.',
+      },
+      {
+        id: 'inv_anhduong_demo',
+        clientId: 'cty_anhduong_mfg',
+        contractId: 'hd_anhduong_2026',
+        invoiceNo: 'HĐ-00126',
+        periodKey,
+        issueDate: `${periodKey}-01`,
+        dueDate: `${periodKey}-10`,
+        amount: 15000000,
+        vatRate: 8,
+        totalAmount: 16200000,
+        status: 'overdue',
+        paidDate: '',
+        notes: 'Đã gửi nhắc thanh toán lần 1.',
+      },
+    ];
+    for (const inv of invoicesData) {
+      const { id, ...rest } = inv;
+      b2.set(doc(db, 'invoices', id), {
+        ...rest,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const taxDemo = [
+      {
+        id: `tax_cty_haiphong_log_${periodKey.replace('-', '')}`,
+        clientId: 'cty_haiphong_log',
+        periodKey,
+        periodType: 'month',
+        vatEstimated: 42500000,
+        vatPaid: 42500000,
+        vatPaidDate: `${periodKey}-19`,
+        pitEstimated: 8400000,
+        pitPaid: 5000000,
+        pitPaidDate: `${periodKey}-19`,
+        citEstimated: 25000000,
+        citPaid: 0,
+        citPaidDate: '',
+        notes: 'Còn 3.4tr TNCN và tạm nộp TNDN chờ giám đốc duyệt.',
+      },
+      {
+        id: `tax_cty_namviet_tech_${periodKey.replace('-', '')}`,
+        clientId: 'cty_namviet_tech',
+        periodKey,
+        periodType: 'quarter',
+        vatEstimated: 68000000,
+        vatPaid: 68000000,
+        vatPaidDate: `${periodKey}-20`,
+        pitEstimated: 24500000,
+        pitPaid: 24500000,
+        pitPaidDate: `${periodKey}-20`,
+        citEstimated: 45000000,
+        citPaid: 45000000,
+        citPaidDate: `${periodKey}-20`,
+        notes: 'Đã nộp đủ cả 3 sắc thuế kỳ này.',
+      },
+      {
+        id: `tax_cty_anhduong_mfg_${periodKey.replace('-', '')}`,
+        clientId: 'cty_anhduong_mfg',
+        periodKey,
+        periodType: 'month',
+        vatEstimated: 19200000,
+        vatPaid: 0,
+        vatPaidDate: '',
+        pitEstimated: 6100000,
+        pitPaid: 6100000,
+        pitPaidDate: `${periodKey}-18`,
+        citEstimated: 18000000,
+        citPaid: 10000000,
+        citPaidDate: `${periodKey}-18`,
+        notes: 'GTGT đang chờ đối chiếu hóa đơn đầu vào bổ sung.',
+      },
+      {
+        id: `tax_cty_saomai_trade_${periodKey.replace('-', '')}`,
+        clientId: 'cty_saomai_trade',
+        periodKey,
+        periodType: 'quarter',
+        vatEstimated: 15800000,
+        vatPaid: 15800000,
+        vatPaidDate: `${periodKey}-22`,
+        pitEstimated: 3200000,
+        pitPaid: 0,
+        pitPaidDate: '',
+        citEstimated: 12000000,
+        citPaid: 0,
+        citPaidDate: '',
+        notes: 'Tạm tính số liệu sơ bộ.',
+      },
+    ];
+    for (const tx of taxDemo) {
+      const { id, ...rest } = tx;
+      b2.set(doc(db, 'taxRecords', id), {
+        ...rest,
+        createdBy: actor.uid,
+        createdByName: clampStr(actor.name, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await b2.commit();
+
+    // 5. Generate standard 7-step workflow tasks for the 4 clients in periodKey
+    const clientObjects: ClientCompany[] = sampleClients.map((c) => ({
+      ...c,
+      createdBy: actor.uid,
+      createdByName: actor.name,
+      createdAt: '',
+      updatedAt: '',
+    }));
+    await generatePeriodTasksForClients(
+      actor,
+      clientObjects,
+      DEFAULT_ACCOUNTING_TEMPLATES.map((t, i) => ({
+        ...t,
+        id: `tpl_std_${i + 1}`,
+        createdBy: actor.uid,
+        createdAt: '',
+        updatedAt: '',
+      })),
+      [],
+      periodKey
+    );
+
+    // 6. Set realistic statuses on a few tasks to showcase Chờ khách / Hoàn thành / Đang thực hiện
+    const b3 = writeBatch(db);
+    const pClean = periodKey.replace('-', '');
+    b3.update(doc(db, 'tasks', `tk_cty_haiphong_log_${pClean}_s1`), {
+      status: 'Hoàn thành',
+      completedAt: `${periodKey}-26`,
+      updatedAt: serverTimestamp(),
+    });
+    b3.update(doc(db, 'tasks', `tk_cty_haiphong_log_${pClean}_s2`), {
+      status: 'Hoàn thành',
+      completedAt: `${periodKey}-04`,
+      updatedAt: serverTimestamp(),
+    });
+    b3.update(doc(db, 'tasks', `tk_cty_haiphong_log_${pClean}_s3`), {
+      status: 'Hoàn thành',
+      completedAt: `${periodKey}-05`,
+      updatedAt: serverTimestamp(),
+    });
+    b3.update(doc(db, 'tasks', `tk_cty_haiphong_log_${pClean}_s4`), {
+      status: 'Đang thực hiện',
+      updatedAt: serverTimestamp(),
+    });
+    b3.update(doc(db, 'tasks', `tk_cty_anhduong_mfg_${pClean}_s2`), {
+      status: 'Chờ khách',
+      waitingCustomer: true,
+      notes: 'Chưa nhận đủ sao kê ngân hàng & hóa đơn mua vào tuần cuối tháng.',
+      updatedAt: serverTimestamp(),
+    });
+    b3.update(doc(db, 'tasks', `tk_cty_namviet_tech_${pClean}_s1`), {
+      status: 'Hoàn thành',
+      completedAt: `${periodKey}-27`,
+      updatedAt: serverTimestamp(),
+    });
+    await b3.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'demo_seed');
+  }
+}
+
+// Helper to suppress unused warnings for read helpers
+export async function checkClientExists(clientId: string): Promise<boolean> {
+  const snap = await getDoc(doc(db, 'clients', clientId));
+  return snap.exists();
+}
+
+export async function countTasksForClient(clientId: string): Promise<number> {
+  const q = query(collection(db, 'tasks'), where('clientId', '==', clientId), limit(100));
+  const snap = await getDocs(q);
+  return snap.size;
+}

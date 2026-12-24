@@ -1,0 +1,213 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, CheckCheck, ChevronRight, Menu, Plus } from 'lucide-react';
+import {
+  ActivityNotification,
+  ClientCompany,
+  NavSection,
+  UserRole,
+} from '../types';
+import { formatDateVN } from '../utils/accounting';
+
+interface TopBarProps {
+  userRole: UserRole;
+  activeSection: NavSection;
+  selectedClient: ClientCompany | null;
+  notifications: ActivityNotification[];
+  onSelectNotification: (n: ActivityNotification) => void;
+  onMarkAllRead: () => void;
+  onOpenMobileMenu: () => void;
+  onNavigate: (section: NavSection, clientId?: string | null) => void;
+  onPrimaryAction: () => void;
+}
+
+const SECTION_LABELS: Record<NavSection, string> = {
+  overview: 'Tổng quan',
+  clients: 'Khách hàng',
+  tasks: 'Lịch việc & Tiến độ',
+  taxes: 'Sổ thuế',
+  billing: 'Hợp đồng & Hóa đơn',
+  'general-plan': 'Kế hoạch chung',
+  'personal-plan': 'Kế hoạch cá nhân',
+  catalog: 'Mẫu việc chuẩn',
+  team: 'Nhân sự',
+  accounts: 'Tài khoản truy cập',
+};
+
+export const TopBar: React.FC<TopBarProps> = ({
+  userRole,
+  activeSection,
+  selectedClient,
+  notifications,
+  onSelectNotification,
+  onMarkAllRead,
+  onOpenMobileMenu,
+  onNavigate,
+  onPrimaryAction,
+}) => {
+  const [notifOpen, setNotifOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const unreadCount = notifications.filter((n) => n.unread).length;
+
+  const canCreate =
+    userRole === 'admin' ||
+    (userRole === 'member' &&
+      activeSection !== 'team' &&
+      activeSection !== 'accounts' &&
+      activeSection !== 'catalog');
+
+  const showPrimaryBtn =
+    canCreate &&
+    activeSection !== 'general-plan' &&
+    activeSection !== 'personal-plan' &&
+    activeSection !== 'accounts';
+
+  const primaryLabel =
+    activeSection === 'clients' && !selectedClient
+      ? 'Thêm khách hàng'
+      : activeSection === 'taxes'
+      ? 'Ghi nhận thuế'
+      : activeSection === 'billing'
+      ? 'Tạo hóa đơn'
+      : activeSection === 'team'
+      ? 'Thêm nhân sự'
+      : activeSection === 'catalog'
+      ? 'Thêm mẫu việc'
+      : 'Tạo công việc';
+
+  return (
+    <header className="sticky top-0 z-30 flex h-15 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 sm:px-6 lg:px-8 backdrop-blur-sm no-print">
+      {/* Left: Mobile toggle + Breadcrumb */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          className="inline-flex items-center justify-center rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+          aria-label="Mở menu điều hướng"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+
+        <nav aria-label="Đường dẫn" className="flex min-w-0 items-center gap-1.5 text-sm">
+          <button
+            type="button"
+            onClick={() => onNavigate('overview', null)}
+            className="text-slate-500 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Sổ Kế Toán
+          </button>
+          <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          {activeSection === 'clients' && selectedClient ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('clients', null)}
+                className="text-slate-500 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Khách hàng
+              </button>
+              <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+              <span className="truncate font-semibold text-slate-900 max-w-[180px] sm:max-w-[320px]">
+                {selectedClient.name}
+              </span>
+            </>
+          ) : (
+            <span className="truncate font-semibold text-slate-900">
+              {SECTION_LABELS[activeSection]}
+            </span>
+          )}
+        </nav>
+      </div>
+
+      {/* Right: Activity notifications + primary action */}
+      <div className="flex items-center gap-2.5 shrink-0">
+        <div className="relative" ref={popoverRef}>
+          <button
+            type="button"
+            onClick={() => setNotifOpen((v) => !v)}
+            className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            aria-label="Thông báo hoạt động"
+          >
+            <Bell className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-blue-700 px-1 text-[10px] font-semibold text-white tabular-nums">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden z-40">
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <span className="text-sm font-semibold text-slate-900">
+                  Cập nhật gần đây
+                </span>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMarkAllRead();
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer whitespace-nowrap"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    Đã xem
+                  </button>
+                )}
+              </div>
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                {notifications.length === 0 ? (
+                  <p className="px-4 py-6 text-center text-sm text-slate-500">
+                    Chưa có hoạt động mới.
+                  </p>
+                ) : (
+                  notifications.slice(0, 10).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectNotification(item);
+                        setNotifOpen(false);
+                      }}
+                      className={`block w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors cursor-pointer ${
+                        item.unread ? 'bg-blue-50/40' : ''
+                      }`}
+                    >
+                      <p className="text-sm font-medium text-slate-900 truncate">
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500 truncate">
+                        {item.subtitle} · {formatDateVN(item.createdAt.slice(0, 10))}
+                      </p>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {showPrimaryBtn && (
+          <button
+            type="button"
+            onClick={onPrimaryAction}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>{primaryLabel}</span>
+          </button>
+        )}
+      </div>
+    </header>
+  );
+};

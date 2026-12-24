@@ -1,0 +1,6 @@
+{
+  "name": "Sổ Kế Toán — Quản lý Khách hàng & Thuế",
+  "description": "Ứng dụng quản lý doanh nghiệp khách hàng, hợp đồng, hóa đơn, lịch trình công việc kế toán theo tháng/quý và theo dõi thuế GTGT, TNCN, TNDN.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

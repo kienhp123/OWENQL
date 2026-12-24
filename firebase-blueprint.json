@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authorized user account with role-based access to the accounting workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "active", "createdAt", "updatedAt"]
+    },
+    "UserNotificationPrefs": {
+      "title": "UserNotificationPrefs",
+      "description": "Per-user unread activity watermark timestamp.",
+      "type": "object",
+      "properties": {
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lastSeenAt", "updatedAt"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Accountant or team member assignable to client companies and tasks.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "position": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "color": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "position", "email", "phone", "color", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ClientCompany": {
+      "title": "ClientCompany",
+      "description": "Client company managed by the accounting firm.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "taxCode": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "taxCycle": { "type": "string", "enum": ["monthly", "quarterly"] },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "industry": { "type": "string", "maxLength": 120 },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "paused", "closed"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "taxCode", "taxCycle", "contactName", "contactPhone", "contactEmail", "address", "industry", "assigneeId", "status", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Contract": {
+      "title": "Contract",
+      "description": "Accounting service contract linked to a client company.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contractNo": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "signedDate": { "type": "string", "maxLength": 20 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "serviceFee": { "type": "number" },
+        "billingCycle": { "type": "string", "enum": ["monthly", "quarterly", "yearly"] },
+        "status": { "type": "string", "enum": ["draft", "active", "expiring", "expired"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "contractNo", "title", "signedDate", "startDate", "endDate", "serviceFee", "billingCycle", "status", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Accounting service invoice issued to a client company.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contractId": { "type": "string", "maxLength": 128 },
+        "invoiceNo": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "periodKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-(0[1-9]|1[0-2])$" },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "vatRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "issued", "paid", "overdue"] },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "contractId", "invoiceNo", "periodKey", "issueDate", "dueDate", "amount", "vatRate", "totalAmount", "status", "paidDate", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "AccountingTask": {
+      "title": "AccountingTask",
+      "description": "Monthly or quarterly accounting workflow task for a client company.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-(0[1-9]|1[0-2])$" },
+        "stepOrder": { "type": "number" },
+        "taskCode": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "cycleLabel": { "type": "string", "maxLength": 80 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["Cao", "Trung bình", "Thấp"] },
+        "status": { "type": "string", "enum": ["Cần làm", "Đang thực hiện", "Chờ khách", "Hoàn thành", "Không áp dụng"] },
+        "waitingCustomer": { "type": "boolean" },
+        "dependsOnSteps": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "completedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "periodKey", "stepOrder", "taskCode", "title", "cycleLabel", "dueDate", "assigneeId", "priority", "status", "waitingCustomer", "dependsOnSteps", "notes", "completedAt", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "TaskTemplate": {
+      "title": "TaskTemplate",
+      "description": "Standard recurring accounting task template.",
+      "type": "object",
+      "properties": {
+        "stepOrder": { "type": "number" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "cycle": { "type": "string", "enum": ["monthly", "monthly_only", "quarterly_only"] },
+        "cycleLabel": { "type": "string", "maxLength": 80 },
+        "dueMonthOffset": { "type": "number" },
+        "dueDay": { "type": "number" },
+        "activeMonths": { "type": "array" },
+        "dependsOnSteps": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stepOrder", "code", "title", "cycle", "cycleLabel", "dueMonthOffset", "dueDay", "activeMonths", "dependsOnSteps", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TaxRecord": {
+      "title": "TaxRecord",
+      "description": "Provisional and paid VAT, PIT, and CIT tax amounts per client company and period.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-(0[1-9]|1[0-2])$" },
+        "periodType": { "type": "string", "enum": ["month", "quarter"] },
+        "vatEstimated": { "type": "number" },
+        "vatPaid": { "type": "number" },
+        "vatPaidDate": { "type": "string", "maxLength": 20 },
+        "pitEstimated": { "type": "number" },
+        "pitPaid": { "type": "number" },
+        "pitPaidDate": { "type": "string", "maxLength": 20 },
+        "citEstimated": { "type": "number" },
+        "citPaid": { "type": "number" },
+        "citPaidDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "periodKey", "periodType", "vatEstimated", "vatPaid", "vatPaidDate", "pitEstimated", "pitPaid", "pitPaidDate", "citEstimated", "citPaid", "citPaidDate", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "WeeklyPlan": {
+      "title": "WeeklyPlan",
+      "description": "General firm or individual accountant weekly work plan.",
+      "type": "object",
+      "properties": {
+        "scope": { "type": "string", "enum": ["general", "member"] },
+        "weekKey": { "type": "string", "minLength": 8, "maxLength": 8, "pattern": "^\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])$" },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "focus": { "type": "string", "maxLength": 1500 },
+        "goals": { "type": "string", "maxLength": 1500 },
+        "blockers": { "type": "string", "maxLength": 1500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scope", "weekKey", "memberId", "ownerEmail", "focus", "goals", "blockers", "updatedBy", "updatedByName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authorized application accounts and RBAC roles."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserNotificationPrefs" },
+      "description": "Per-user unread activity watermark preferences."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Accounting staff directory."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientCompany" },
+      "description": "Client companies managed by the firm."
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/Contract" },
+      "description": "Service contracts linked to client companies."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Service fee invoices linked to client companies."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/AccountingTask" },
+      "description": "Monthly and quarterly workflow tasks per client company."
+    },
+    "/taskTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/TaskTemplate" },
+      "description": "Standard accounting workflow templates managed by Admin."
+    },
+    "/taxRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/TaxRecord" },
+      "description": "VAT, PIT, and CIT provisional and paid tax amounts per client company and period."
+    },
+    "/weeklyPlans/{planId}": {
+      "schema": { "$ref": "#/entities/WeeklyPlan" },
+      "description": "General firm and personal accountant weekly plans."
+    }
+  }
+}
