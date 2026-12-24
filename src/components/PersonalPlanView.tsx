@@ -1,0 +1,1397 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Building2,
+  CalendarClock,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Landmark,
+  Megaphone,
+  Phone,
+  Save,
+} from 'lucide-react';
+import {
+  AccountingTask,
+  AuthUser,
+  ClientCompany,
+  Member,
+  TaskStatus,
+  TaskTemplate,
+  TaxRecord,
+  WeeklyPlan,
+  WeeklyPlanScope,
+} from '../types';
+import {
+  computeDueDate,
+  computeTaxTotals,
+  daysUntil,
+  DEFAULT_ACCOUNTING_TEMPLATES,
+  formatDateVN,
+  formatPeriodLabel,
+  formatVNDCompact,
+  formatWeekRange,
+  getCurrentISOWeek,
+  getISOWeekStartDate,
+  getMissingDependencies,
+  getTodayStr,
+  isTaskOverdue,
+  pad2,
+  shiftISOWeek,
+  TASK_STATUS_STYLE,
+  TASK_STATUSES,
+} from '../utils/accounting';
+import { PeriodSelector } from './PeriodSelector';
+
+interface PersonalPlanViewProps {
+  weekKey: string;
+  onChangeWeek: (w: string) => void;
+  periodKey: string;
+  onChangePeriod: (p: string) => void;
+  currentUser: AuthUser;
+  members: Member[];
+  clients: ClientCompany[];
+  tasks: AccountingTask[];
+  templates: TaskTemplate[];
+  taxRecords: TaxRecord[];
+  plans: WeeklyPlan[];
+  onSavePlan: (payload: {
+    scope: WeeklyPlanScope;
+    weekKey: string;
+    memberId: string;
+    ownerEmail: string;
+    focus: string;
+    goals: string;
+    blockers: string;
+  }) => Promise<void>;
+  onQuickStatusChange: (task: AccountingTask, status: TaskStatus) => void;
+  onEditTask: (task: AccountingTask) => void;
+  onSelectClient: (clientId: string) => void;
+  onAddOrEditTax: (clientId: string, existing?: TaxRecord) => void;
+}
+
+const KANBAN_SHORT: Record<TaskStatus, string> = {
+  'Cần làm': 'Cần làm',
+  'Đang thực hiện': 'Đang làm',
+  'Chờ khách': 'Chờ khách',
+  'Hoàn thành': 'Hoàn thành',
+  'Không áp dụng': 'K.ÁD',
+};
+
+const MATRIX_SHORT: Record<TaskStatus, string> = {
+  'Cần làm': 'Chưa',
+  'Đang thực hiện': 'Đ.Làm',
+  'Chờ khách': 'Chờ',
+  'Hoàn thành': 'Xong',
+  'Không áp dụng': '—',
+};
+
+const MATRIX_CELL_BG: Record<TaskStatus, string> = {
+  'Cần làm': 'bg-slate-50 border-slate-200 text-slate-700',
+  'Đang thực hiện': 'bg-blue-50 border-blue-200 text-blue-700',
+  'Chờ khách': 'bg-amber-50 border-amber-200 text-amber-800',
+  'Hoàn thành': 'bg-emerald-50 border-emerald-200 text-emerald-700',
+  'Không áp dụng': 'bg-slate-50 border-slate-100 text-slate-400',
+};
+
+function getWeekBounds(weekKey: string): { startStr: string; endStr: string } {
+  const start = getISOWeekStartDate(weekKey);
+  const end = new Date(start);
+  end.setUTCDate(start.getUTCDate() + 6);
+  const fmt = (d: Date) =>
+    `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  return { startStr: fmt(start), endStr: fmt(end) };
+}
+
+interface TimelineMilestone {
+  key: string;
+  label: string;
+  steps: number[];
+  dueDate: string;
+  dueLabel: string;
+  total: number;
+  done: number;
+  overdue: number;
+  waiting: number;
+}
+
+export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
+  weekKey,
+  onChangeWeek,
+  periodKey,
+  onChangePeriod,
+  currentUser,
+  members,
+  clients,
+  tasks,
+  templates,
+  taxRecords,
+  plans,
+  onSavePlan,
+  onQuickStatusChange,
+  onEditTask,
+  onSelectClient,
+  onAddOrEditTax,
+}) => {
+  const myMember = useMemo(
+    () =>
+      members.find(
+        (m) => m.email.toLowerCase() === currentUser.email.toLowerCase()
+      ),
+    [members, currentUser.email]
+  );
+
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(
+    myMember?.id || (currentUser.role === 'admin' ? members[0]?.id || '' : '')
+  );
+  const [clientFilter, setClientFilter] = useState<string>('all');
+
+  // Sync default selection once members load from Firestore
+  useEffect(() => {
+    if (!selectedMemberId && (myMember?.id || members.length > 0)) {
+      setSelectedMemberId(myMember?.id || members[0]?.id || '');
+    }
+  }, [myMember?.id, members, selectedMemberId]);
+
+  // Reset company filter when switching member
+  useEffect(() => {
+    setClientFilter('all');
+  }, [selectedMemberId]);
+
+  const activeMember = useMemo(
+    () => members.find((m) => m.id === selectedMemberId) || myMember || null,
+    [members, selectedMemberId, myMember]
+  );
+
+  const isAdmin = currentUser.role === 'admin';
+  const effectiveOwnerEmail = activeMember?.email || currentUser.email;
+  const canEditTasks = currentUser.role === 'admin' || currentUser.role === 'member';
+  const canEditPlan =
+    isAdmin ||
+    (currentUser.role === 'member' &&
+      effectiveOwnerEmail.toLowerCase() === currentUser.email.toLowerCase());
+
+  // Pinned manager directive for this week
+  const managerPlan = useMemo(
+    () => plans.find((p) => p.scope === 'general' && p.weekKey === weekKey) || null,
+    [plans, weekKey]
+  );
+  const hasManagerDirective = Boolean(
+    managerPlan &&
+      (managerPlan.focus?.trim() ||
+        managerPlan.goals?.trim() ||
+        managerPlan.blockers?.trim())
+  );
+
+  // Weekly Plan Notes state
+  const currentPlan = useMemo(
+    () =>
+      plans.find(
+        (p) =>
+          p.scope === 'member' &&
+          p.weekKey === weekKey &&
+          ((activeMember && p.memberId === activeMember.id) ||
+            p.ownerEmail.toLowerCase() === effectiveOwnerEmail.toLowerCase())
+      ),
+    [plans, weekKey, activeMember, effectiveOwnerEmail]
+  );
+
+  const [focus, setFocus] = useState('');
+  const [goals, setGoals] = useState('');
+  const [blockers, setBlockers] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+
+  useEffect(() => {
+    setFocus(currentPlan?.focus || '');
+    setGoals(currentPlan?.goals || '');
+    setBlockers(currentPlan?.blockers || '');
+    setSavedNotice(false);
+  }, [currentPlan?.id, weekKey, activeMember?.id]);
+
+  const clientMap = useMemo(() => {
+    const m = new Map<string, ClientCompany>();
+    clients.forEach((c) => m.set(c.id, c));
+    return m;
+  }, [clients]);
+
+  // All tasks assigned to active member (across all periods)
+  const myAllTasks = useMemo(() => {
+    if (!activeMember) return [];
+    return tasks
+      .filter((t) => {
+        if (t.assigneeId === activeMember.id) return true;
+        if (!t.assigneeId) {
+          const c = clientMap.get(t.clientId);
+          return c?.assigneeId === activeMember.id;
+        }
+        return false;
+      })
+      .sort((a, b) => {
+        const da = a.dueDate || '9999-99-99';
+        const db = b.dueDate || '9999-99-99';
+        return da.localeCompare(db) || a.stepOrder - b.stepOrder;
+      });
+  }, [tasks, activeMember, clientMap]);
+
+  // Active companies assigned to this accountant (plus any company where they hold a task)
+  const myClients = useMemo(() => {
+    if (!activeMember) return [];
+    const taskClientIds = new Set(myAllTasks.map((t) => t.clientId));
+    return clients
+      .filter(
+        (c) =>
+          c.status !== 'closed' &&
+          (c.assigneeId === activeMember.id || taskClientIds.has(c.id))
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  }, [clients, activeMember, myAllTasks]);
+
+  const visibleClients = useMemo(() => {
+    if (clientFilter === 'all') return myClients;
+    return myClients.filter((c) => c.id === clientFilter);
+  }, [myClients, clientFilter]);
+
+  // Filtered tasks synced with company selector
+  const myTasks = useMemo(() => {
+    if (clientFilter === 'all') return myAllTasks;
+    return myAllTasks.filter((t) => t.clientId === clientFilter);
+  }, [myAllTasks, clientFilter]);
+
+  const today = getTodayStr();
+  const { startStr: weekStart, endStr: weekEnd } = useMemo(
+    () => getWeekBounds(weekKey),
+    [weekKey]
+  );
+
+  const openTasks = useMemo(
+    () => myTasks.filter((t) => t.status !== 'Hoàn thành' && t.status !== 'Không áp dụng'),
+    [myTasks]
+  );
+
+  const overdueTasks = useMemo(
+    () => openTasks.filter((t) => isTaskOverdue(t, today)),
+    [openTasks, today]
+  );
+
+  const dueSoonTasks = useMemo(
+    () =>
+      openTasks.filter((t) => {
+        if (!t.dueDate || t.dueDate < today) return false;
+        const d = daysUntil(t.dueDate, today);
+        return d !== null && d >= 0 && d <= 3;
+      }),
+    [openTasks, today]
+  );
+
+  const priorityTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const out: AccountingTask[] = [];
+    for (const t of [...overdueTasks, ...dueSoonTasks]) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    return out;
+  }, [overdueTasks, dueSoonTasks]);
+
+  const waitingTasks = useMemo(
+    () => openTasks.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer),
+    [openTasks]
+  );
+
+  const weekTasks = useMemo(
+    () =>
+      myTasks.filter(
+        (t) =>
+          t.status !== 'Không áp dụng' &&
+          Boolean(t.dueDate) &&
+          t.dueDate >= weekStart &&
+          t.dueDate <= weekEnd
+      ),
+    [myTasks, weekStart, weekEnd]
+  );
+
+  const upcomingTasks = useMemo(
+    () => openTasks.filter((t) => Boolean(t.dueDate) && t.dueDate > weekEnd),
+    [openTasks, weekEnd]
+  );
+
+  const tasksByClientPeriod = useMemo(() => {
+    const map = new Map<string, AccountingTask[]>();
+    tasks.forEach((t) => {
+      const k = `${t.clientId}__${t.periodKey}`;
+      const list = map.get(k);
+      if (list) list.push(t);
+      else map.set(k, [t]);
+    });
+    return map;
+  }, [tasks]);
+
+  // Period tasks for Mini-Timeline & per-company matrix
+  const myPeriodTasks = useMemo(
+    () => myTasks.filter((t) => t.periodKey === periodKey),
+    [myTasks, periodKey]
+  );
+
+  const taxByClientPeriod = useMemo(() => {
+    const m = new Map<string, TaxRecord>();
+    taxRecords
+      .filter((r) => r.periodKey === periodKey)
+      .forEach((r) => m.set(r.clientId, r));
+    return m;
+  }, [taxRecords, periodKey]);
+
+  const missingTaxCount = useMemo(() => {
+    return visibleClients.filter((c) => !taxByClientPeriod.has(c.id)).length;
+  }, [visibleClients, taxByClientPeriod]);
+
+  // Status distribution for stacked horizontal bar (scoped to filtered tasks in selected period, falling back to all if period has none)
+  const barSource = useMemo(
+    () =>
+      myPeriodTasks.filter((t) => t.status !== 'Không áp dụng').length > 0
+        ? myPeriodTasks.filter((t) => t.status !== 'Không áp dụng')
+        : myTasks.filter((t) => t.status !== 'Không áp dụng'),
+    [myPeriodTasks, myTasks]
+  );
+  const barIsPeriodScoped =
+    myPeriodTasks.filter((t) => t.status !== 'Không áp dụng').length > 0;
+
+  const statusStats = useMemo(() => {
+    let done = 0;
+    let inProgress = 0;
+    let waiting = 0;
+    let overdueTodo = 0;
+    let todo = 0;
+    for (const t of barSource) {
+      if (t.status === 'Hoàn thành') done += 1;
+      else if (t.status === 'Chờ khách' || t.waitingCustomer) waiting += 1;
+      else if (isTaskOverdue(t, today)) overdueTodo += 1;
+      else if (t.status === 'Đang thực hiện') inProgress += 1;
+      else todo += 1;
+    }
+    const total = barSource.length;
+    return { total, done, inProgress, waiting, overdueTodo, todo };
+  }, [barSource, today]);
+
+  // Standard 7 steps sorted
+  const orderedSteps = useMemo(() => {
+    const src = templates.length > 0 ? templates : DEFAULT_ACCOUNTING_TEMPLATES;
+    return src.slice().sort((a, b) => a.stepOrder - b.stepOrder).slice(0, 7);
+  }, [templates]);
+
+  // Mini-Timeline milestones for periodKey
+  const milestones = useMemo<TimelineMilestone[]>(() => {
+    const groups = [
+      { key: 'm1', label: 'Giục BH', steps: [1], offset: 0, day: 29 },
+      { key: 'm2', label: 'Chứng từ & Lương', steps: [2, 3], offset: 1, day: 5 },
+      { key: 'm3', label: 'Ngân hàng', steps: [4], offset: 1, day: 10 },
+      { key: 'm4', label: 'Báo cáo tháng', steps: [5], offset: 1, day: 18 },
+      { key: 'm5', label: 'Tờ khai / lỗ lãi', steps: [6], offset: 1, day: 20 },
+      { key: 'm6', label: 'GTGT quý', steps: [7], offset: 1, day: 25 },
+    ];
+    return groups.map((g) => {
+      const dueDate = computeDueDate(periodKey, g.offset, g.day);
+      const bucket = myPeriodTasks.filter(
+        (t) => g.steps.includes(t.stepOrder) && t.status !== 'Không áp dụng'
+      );
+      const done = bucket.filter((t) => t.status === 'Hoàn thành').length;
+      const overdue = bucket.filter((t) => isTaskOverdue(t, today)).length;
+      const waiting = bucket.filter(
+        (t) => t.status === 'Chờ khách' || t.waitingCustomer
+      ).length;
+      return {
+        key: g.key,
+        label: g.label,
+        steps: g.steps,
+        dueDate,
+        dueLabel: formatDateVN(dueDate).slice(0, 5),
+        total: bucket.length,
+        done,
+        overdue,
+        waiting,
+      };
+    });
+  }, [periodKey, myPeriodTasks, today]);
+
+  // Where does "today" land along the 6 milestones?
+  const todayMilestoneIdx = useMemo(() => {
+    for (let i = 0; i < milestones.length; i += 1) {
+      if (today <= milestones[i].dueDate) return i;
+    }
+    return -1;
+  }, [milestones, today]);
+
+  const handleSaveNotes = async () => {
+    setSaving(true);
+    try {
+      await onSavePlan({
+        scope: 'member',
+        weekKey,
+        memberId: activeMember?.id || 'self',
+        ownerEmail: effectiveOwnerEmail,
+        focus,
+        goals,
+        blockers,
+      });
+      setSavedNotice(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderTaskRow = (task: AccountingTask, showDueHint = false) => {
+    const client = clientMap.get(task.clientId);
+    const siblings = tasksByClientPeriod.get(`${task.clientId}__${task.periodKey}`) || [];
+    const missing = getMissingDependencies(task, siblings);
+    const overdue = isTaskOverdue(task, today);
+    const diff = daysUntil(task.dueDate, today);
+    return (
+      <tr key={task.id} className="hover:bg-slate-50/70 transition-colors">
+        <td className="py-3 pl-4 pr-3 min-w-[180px]">
+          <button
+            type="button"
+            onClick={() => onEditTask(task)}
+            className="text-left font-medium text-slate-900 hover:text-blue-700 cursor-pointer block"
+          >
+            {task.stepOrder}. {task.title}
+          </button>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500">
+            <button
+              type="button"
+              onClick={() => onSelectClient(task.clientId)}
+              className="hover:text-blue-700 hover:underline cursor-pointer"
+            >
+              {client?.name || 'Doanh nghiệp'}
+            </button>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono">{task.periodKey}</span>
+            {showDueHint && diff !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={
+                    diff < 0
+                      ? 'font-semibold text-red-600'
+                      : diff === 0
+                      ? 'font-semibold text-blue-700'
+                      : 'font-medium text-amber-700'
+                  }
+                >
+                  {diff < 0
+                    ? `Trễ ${Math.abs(diff)} ngày`
+                    : diff === 0
+                    ? 'Hạn hôm nay'
+                    : `Còn ${diff} ngày`}
+                </span>
+              </>
+            )}
+          </div>
+          {missing.length > 0 && (
+            <p className="mt-0.5 text-[11px] text-amber-700">
+              Chờ bước {missing.join(' + ')}
+            </p>
+          )}
+        </td>
+        <td
+          className={`py-3 px-3 font-mono text-xs tabular-nums whitespace-nowrap ${
+            overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+          }`}
+        >
+          {formatDateVN(task.dueDate)}
+        </td>
+        <td className="py-3 pl-3 pr-4 whitespace-nowrap text-right">
+          {canEditTasks ? (
+            <select
+              value={task.status}
+              onChange={(e) => onQuickStatusChange(task, e.target.value as TaskStatus)}
+              className={`h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+            >
+              {TASK_STATUSES.map((st) => (
+                <option key={st} value={st} className="text-slate-900">
+                  {st}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+              {task.status}
+            </span>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            Kế hoạch cá nhân
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {activeMember
+              ? `${activeMember.name} · ${activeMember.position} · ${formatWeekRange(weekKey)}`
+              : formatWeekRange(weekKey)}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {members.length > 0 && (isAdmin || members.length === 1) && (
+            <select
+              value={activeMember?.id || ''}
+              onChange={(e) => setSelectedMemberId(e.target.value)}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {myClients.length > 0 && (
+            <select
+              value={clientFilter}
+              onChange={(e) => setClientFilter(e.target.value)}
+              aria-label="Lọc theo doanh nghiệp"
+              className="h-9 max-w-[220px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="all">Tất cả DN phụ trách ({myClients.length})</option>
+              {myClients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <PeriodSelector periodKey={periodKey} onChange={onChangePeriod} label="Kỳ" />
+          <div className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white">
+            <button
+              type="button"
+              onClick={() => onChangeWeek(shiftISOWeek(weekKey, -1))}
+              className="flex h-full w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-l-lg cursor-pointer"
+              aria-label="Tuần trước"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="px-3 font-mono text-xs font-semibold text-slate-900 border-x border-slate-100 whitespace-nowrap">
+              {weekKey}
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeWeek(shiftISOWeek(weekKey, 1))}
+              className="flex h-full w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-r-lg cursor-pointer"
+              aria-label="Tuần sau"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+          {weekKey !== getCurrentISOWeek() && (
+            <button
+              type="button"
+              onClick={() => onChangeWeek(getCurrentISOWeek())}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              Tuần này
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* No member linked notice */}
+      {!activeMember && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+          Chưa tìm thấy hồ sơ nhân sự khớp với email{' '}
+          <strong className="font-mono">{currentUser.email}</strong>. Quản trị viên hãy thêm nhân sự
+          có cùng email trong mục <strong>Nhân sự</strong> để tự động liên kết công việc cá nhân.
+        </div>
+      )}
+
+      {/* Pinned Manager Weekly Directive (read-only) */}
+      {hasManagerDirective && managerPlan && (
+        <section className="rounded-xl border border-blue-200 bg-blue-50/40 px-5 py-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Megaphone className="h-4 w-4 text-blue-700 shrink-0" />
+              <h2 className="text-sm font-semibold text-blue-950">
+                Chỉ đạo tuần của quản lý ({weekKey})
+              </h2>
+            </div>
+            {managerPlan.updatedByName && (
+              <span className="text-[11px] text-blue-800/80">
+                Cập nhật bởi {managerPlan.updatedByName}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs text-slate-800">
+            {managerPlan.focus?.trim() && (
+              <div>
+                <p className="font-semibold text-blue-900">Trọng tâm</p>
+                <p className="mt-0.5 leading-relaxed whitespace-pre-line">{managerPlan.focus}</p>
+              </div>
+            )}
+            {managerPlan.goals?.trim() && (
+              <div>
+                <p className="font-semibold text-blue-900">Mục tiêu chung</p>
+                <p className="mt-0.5 leading-relaxed whitespace-pre-line">{managerPlan.goals}</p>
+              </div>
+            )}
+            {managerPlan.blockers?.trim() && (
+              <div>
+                <p className="font-semibold text-amber-900">Lưu ý / Vướng mắc</p>
+                <p className="mt-0.5 leading-relaxed whitespace-pre-line text-amber-950">
+                  {managerPlan.blockers}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 rounded-xl border border-slate-200 bg-white divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+        <div className="p-4 sm:p-5">
+          <p className="text-xs font-medium text-slate-500">Đang phụ trách</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+            {openTasks.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            Trên {visibleClients.length} DN · {missingTaxCount} DN chưa nhập thuế kỳ T
+          </p>
+        </div>
+        <div className="p-4 sm:p-5">
+          <p className="text-xs font-medium text-slate-500">Công việc trong tuần</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-blue-700 tabular-nums">
+            {weekTasks.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {weekTasks.filter((t) => t.status === 'Hoàn thành').length}/{weekTasks.length} đã xong
+          </p>
+        </div>
+        <div className="p-4 sm:p-5">
+          <p className="text-xs font-medium text-slate-500">Công việc sắp tới</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+            {upcomingTasks.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            Hạn sau {formatDateVN(weekEnd)}
+          </p>
+        </div>
+        <div className="p-4 sm:p-5">
+          <p className="text-xs font-medium text-slate-500">Quá hạn / Chờ khách</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-red-600 tabular-nums">
+            {overdueTasks.length}
+            <span className="mx-1.5 font-normal text-slate-300">/</span>
+            <span className="text-amber-700">{waitingTasks.length}</span>
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {dueSoonTasks.length} việc sắp đến hạn trong 3 ngày
+          </p>
+        </div>
+      </div>
+
+      {/* Visual Summary: Status Distribution Bar + Compact Period Mini-Timeline */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-stretch">
+        <section className="xl:col-span-5 flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Phân bổ trạng thái công việc
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {barIsPeriodScoped
+                  ? `Số liệu riêng ${formatPeriodLabel(periodKey)}`
+                  : 'Toàn bộ đầu việc đang phụ trách'}
+              </p>
+            </div>
+            <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums shrink-0">
+              {statusStats.total > 0
+                ? `${Math.round((statusStats.done / statusStats.total) * 100)}%`
+                : '0%'}
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
+              {statusStats.total > 0 && (
+                <>
+                  {statusStats.done > 0 && (
+                    <div
+                      className="h-full bg-emerald-600 transition-all"
+                      style={{ width: `${(statusStats.done / statusStats.total) * 100}%` }}
+                      title={`Hoàn thành: ${statusStats.done}`}
+                    />
+                  )}
+                  {statusStats.inProgress > 0 && (
+                    <div
+                      className="h-full bg-blue-600 transition-all"
+                      style={{ width: `${(statusStats.inProgress / statusStats.total) * 100}%` }}
+                      title={`Đang thực hiện: ${statusStats.inProgress}`}
+                    />
+                  )}
+                  {statusStats.waiting > 0 && (
+                    <div
+                      className="h-full bg-amber-500 transition-all"
+                      style={{ width: `${(statusStats.waiting / statusStats.total) * 100}%` }}
+                      title={`Chờ khách: ${statusStats.waiting}`}
+                    />
+                  )}
+                  {statusStats.overdueTodo > 0 && (
+                    <div
+                      className="h-full bg-red-500 transition-all"
+                      style={{ width: `${(statusStats.overdueTodo / statusStats.total) * 100}%` }}
+                      title={`Quá hạn: ${statusStats.overdueTodo}`}
+                    />
+                  )}
+                  {statusStats.todo > 0 && (
+                    <div
+                      className="h-full bg-slate-300 transition-all"
+                      style={{ width: `${(statusStats.todo / statusStats.total) * 100}%` }}
+                      title={`Cần làm: ${statusStats.todo}`}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-xs">
+              {[
+                { label: 'Hoàn thành', count: statusStats.done, color: 'bg-emerald-600' },
+                { label: 'Đang làm', count: statusStats.inProgress, color: 'bg-blue-600' },
+                { label: 'Chờ khách', count: statusStats.waiting, color: 'bg-amber-500' },
+                { label: 'Quá hạn', count: statusStats.overdueTodo, color: 'bg-red-500' },
+                { label: 'Cần làm', count: statusStats.todo, color: 'bg-slate-300' },
+              ].map((item) => (
+                <div key={item.label} className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-slate-600 truncate">
+                    <span className={`h-2 w-2 rounded-sm shrink-0 ${item.color}`} />
+                    {item.label}
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    {item.count}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="xl:col-span-7 flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Mốc hạn chót chu kỳ {formatPeriodLabel(periodKey)}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Lộ trình chuẩn từ 29 tháng T đến 25 tháng T+1 kèm tiến độ còn lại
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+              Hôm nay: {formatDateVN(today).slice(0, 5)}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto pb-1">
+            <div className="min-w-[540px] relative">
+              <div
+                className="absolute top-[11px] left-[8%] right-[8%] h-0.5 bg-slate-200"
+                aria-hidden="true"
+              />
+              <div className="grid grid-cols-6 gap-2 relative">
+                {milestones.map((ms, idx) => {
+                  const isTodayBand = idx === todayMilestoneIdx;
+                  const allDone = ms.total > 0 && ms.done === ms.total;
+                  const hasOverdue = ms.overdue > 0;
+                  const remaining = ms.total - ms.done;
+                  const nodeColor =
+                    ms.total === 0
+                      ? 'bg-white border-slate-200'
+                      : allDone
+                      ? 'bg-emerald-600 border-emerald-600'
+                      : hasOverdue
+                      ? 'bg-red-500 border-red-500'
+                      : ms.waiting > 0
+                      ? 'bg-amber-500 border-amber-500'
+                      : 'bg-blue-600 border-blue-600';
+
+                  return (
+                    <div key={ms.key} className="flex flex-col items-center text-center">
+                      <div
+                        className={`h-6 w-6 rounded-full border-2 flex items-center justify-center z-10 ${nodeColor} ${
+                          isTodayBand ? 'ring-4 ring-blue-100' : ''
+                        }`}
+                      >
+                        <span
+                          className={`font-mono text-[10px] font-semibold leading-none ${
+                            ms.total === 0 ? 'text-slate-400' : 'text-white'
+                          }`}
+                        >
+                          {ms.steps.length === 1 ? ms.steps[0] : '2·3'}
+                        </span>
+                      </div>
+                      <p className="mt-2 font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        {ms.dueLabel}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600 leading-tight px-0.5">
+                        {ms.label}
+                      </p>
+                      <p
+                        className={`mt-1 text-[11px] font-medium tabular-nums ${
+                          ms.total === 0
+                            ? 'text-slate-400'
+                            : allDone
+                            ? 'text-emerald-700'
+                            : hasOverdue
+                            ? 'text-red-600'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {ms.total === 0
+                          ? 'K.ÁD / trống'
+                          : allDone
+                          ? `Xong ${ms.done}/${ms.total}`
+                          : `Còn ${remaining}/${ms.total}`}
+                      </p>
+                      {isTodayBand && (
+                        <span className="mt-0.5 text-[10px] font-semibold text-blue-700">
+                          Mốc kế tiếp
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Priority Now: Overdue & Due in 3 days */}
+      {priorityTasks.length > 0 && (
+        <section
+          className={`rounded-xl border bg-white overflow-hidden ${
+            overdueTasks.length > 0 ? 'border-red-200' : 'border-amber-200'
+          }`}
+        >
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5 ${
+              overdueTasks.length > 0
+                ? 'border-red-100 bg-red-50/70'
+                : 'border-amber-100 bg-amber-50/70'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle
+                className={`h-4 w-4 shrink-0 ${
+                  overdueTasks.length > 0 ? 'text-red-600' : 'text-amber-700'
+                }`}
+              />
+              <h2
+                className={`text-sm font-semibold ${
+                  overdueTasks.length > 0 ? 'text-red-900' : 'text-amber-900'
+                }`}
+              >
+                Ưu tiên hôm nay &amp; 3 ngày tới ({priorityTasks.length})
+              </h2>
+            </div>
+            <span
+              className={`text-xs ${
+                overdueTasks.length > 0 ? 'text-red-700' : 'text-amber-800'
+              }`}
+            >
+              {overdueTasks.length} quá hạn · {dueSoonTasks.length} sắp đến hạn
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
+                  <th className="py-2 pl-4 pr-3">Đầu việc &amp; Doanh nghiệp</th>
+                  <th className="py-2 px-3 whitespace-nowrap">Hạn chót</th>
+                  <th className="py-2 pl-3 pr-4 text-right whitespace-nowrap">Cập nhật</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {priorityTasks.map((task) => renderTaskRow(task, true))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Per-Company Progress Matrix */}
+      <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-blue-700 shrink-0" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Tiến độ theo từng công ty phụ trách ({visibleClients.length})
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {formatPeriodLabel(periodKey)} · Theo dõi đủ 7 bước, người liên hệ đòi chứng từ và tình trạng nhập thuế mục 8
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
+            <span>B1: BH</span>
+            <span>B2: CTừ</span>
+            <span>B3: Lương</span>
+            <span>B4: NH</span>
+            <span>B5: BC.T</span>
+            <span>B6: TK</span>
+            <span>B7: Quý</span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          {visibleClients.length === 0 ? (
+            <p className="px-5 py-8 text-center text-sm text-slate-500">
+              Chưa có doanh nghiệp nào được phân công cho nhân sự này.
+            </p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
+                  <th className="py-2.5 pl-4 pr-3 min-w-[210px]">Doanh nghiệp &amp; Liên hệ</th>
+                  <th className="py-2.5 px-2 text-center whitespace-nowrap">Tiến độ</th>
+                  {orderedSteps.map((tpl) => (
+                    <th
+                      key={tpl.stepOrder}
+                      className="py-2.5 px-1.5 text-center whitespace-nowrap"
+                      title={`${tpl.stepOrder}. ${tpl.title}`}
+                    >
+                      B{tpl.stepOrder}
+                    </th>
+                  ))}
+                  <th className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">Thuế kỳ T</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {visibleClients.map((client) => {
+                  const rowTasks = tasksByClientPeriod.get(`${client.id}__${periodKey}`) || [];
+                  const applicable = rowTasks.filter((t) => t.status !== 'Không áp dụng');
+                  const done = applicable.filter((t) => t.status === 'Hoàn thành').length;
+                  const pct =
+                    applicable.length > 0 ? Math.round((done / applicable.length) * 100) : 0;
+                  const taxRec = taxByClientPeriod.get(client.id);
+                  const taxTotals = taxRec ? computeTaxTotals(taxRec) : null;
+
+                  return (
+                    <tr key={client.id} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="py-3 pl-4 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => onSelectClient(client.id)}
+                          className="text-left font-semibold text-slate-900 hover:text-blue-700 cursor-pointer block leading-snug"
+                        >
+                          {client.name}
+                        </button>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500">
+                          <span>{client.taxCycle === 'monthly' ? 'Khai tháng' : 'Khai quý'}</span>
+                          {(client.contactName || client.contactPhone) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="h-2.5 w-2.5 shrink-0" />
+                                {[client.contactName, client.contactPhone]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-2 text-center whitespace-nowrap">
+                        <div className="flex flex-col items-center gap-1">
+                          <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
+                            {applicable.length > 0 ? `${done}/${applicable.length}` : '—'}
+                          </span>
+                          <div className="h-1.5 w-12 rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                pct === 100 && applicable.length > 0
+                                  ? 'bg-emerald-600'
+                                  : pct > 0
+                                  ? 'bg-blue-600'
+                                  : 'bg-slate-200'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+
+                      {orderedSteps.map((tpl) => {
+                        const task = rowTasks.find((t) => t.stepOrder === tpl.stepOrder);
+                        if (!task) {
+                          return (
+                            <td key={tpl.stepOrder} className="py-3 px-1.5 text-center">
+                              <span className="text-[11px] text-slate-300">—</span>
+                            </td>
+                          );
+                        }
+                        const overdue = isTaskOverdue(task, today);
+                        const missing = getMissingDependencies(task, rowTasks);
+                        return (
+                          <td key={tpl.stepOrder} className="py-3 px-1 text-center whitespace-nowrap">
+                            {canEditTasks ? (
+                              <select
+                                value={task.status}
+                                onChange={(e) =>
+                                  onQuickStatusChange(task, e.target.value as TaskStatus)
+                                }
+                                title={`${tpl.stepOrder}. ${tpl.title} · Hạn ${formatDateVN(task.dueDate)}${
+                                  missing.length > 0 ? ` · Chờ bước ${missing.join('+')}` : ''
+                                }`}
+                                className={`h-7 w-[60px] rounded border px-1 text-[11px] font-semibold focus:border-blue-600 focus:outline-none ${
+                                  MATRIX_CELL_BG[task.status]
+                                } ${overdue ? 'ring-1 ring-red-400' : ''}`}
+                              >
+                                {TASK_STATUSES.map((st) => (
+                                  <option key={st} value={st} className="text-slate-900 bg-white">
+                                    {MATRIX_SHORT[st]}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span
+                                className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
+                                  MATRIX_CELL_BG[task.status]
+                                }`}
+                              >
+                                {MATRIX_SHORT[task.status]}
+                              </span>
+                            )}
+                            {missing.length > 0 && (
+                              <div className="mt-0.5 text-[10px] font-medium text-amber-700 leading-none">
+                                !B{missing.join(',')}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+
+                      <td className="py-3 pl-2 pr-4 text-right whitespace-nowrap">
+                        {taxRec && taxTotals ? (
+                          <button
+                            type="button"
+                            onClick={() => onAddOrEditTax(client.id, taxRec)}
+                            className="inline-flex flex-col items-end cursor-pointer hover:underline"
+                          >
+                            <span
+                              className={`font-mono text-[11px] font-semibold tabular-nums ${
+                                taxTotals.remaining > 0 ? 'text-red-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              {taxTotals.remaining > 0
+                                ? `Còn ${formatVNDCompact(taxTotals.remaining)}`
+                                : 'Đã nộp đủ'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 tabular-nums">
+                              Tạm {formatVNDCompact(taxTotals.totalEstimated)}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onAddOrEditTax(client.id)}
+                            disabled={!canEditTasks}
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+                          >
+                            <Landmark className="h-3 w-3 shrink-0" />
+                            Chưa nhập
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      {/* Split: Tasks this week & Upcoming tasks */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
+        <section className="flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="h-4 w-4 text-blue-700 shrink-0" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                Công việc trong tuần ({weekTasks.length})
+              </h2>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              {formatDateVN(weekStart).slice(0, 5)} – {formatDateVN(weekEnd).slice(0, 5)}
+            </span>
+          </div>
+          <div className="overflow-x-auto flex-1">
+            {weekTasks.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                Không có đầu việc nào có hạn trong tuần này.
+              </p>
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
+                    <th className="py-2 pl-4 pr-3">Đầu việc</th>
+                    <th className="py-2 px-3 whitespace-nowrap">Hạn</th>
+                    <th className="py-2 pl-3 pr-4 text-right whitespace-nowrap">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {weekTasks.map((task) => renderTaskRow(task))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+
+        <section className="flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-slate-500 shrink-0" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                Công việc sắp tới ({upcomingTasks.length})
+              </h2>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Sau {formatDateVN(weekEnd)}
+            </span>
+          </div>
+          <div className="overflow-x-auto flex-1">
+            {upcomingTasks.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                Chưa có công việc nào sắp đến hạn sau tuần này.
+              </p>
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
+                    <th className="py-2 pl-4 pr-3">Đầu việc</th>
+                    <th className="py-2 px-3 whitespace-nowrap">Hạn</th>
+                    <th className="py-2 pl-3 pr-4 text-right whitespace-nowrap">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {upcomingTasks.slice(0, 12).map((task) => renderTaskRow(task))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Personal Kanban Board */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Bảng Kanban cá nhân
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Kéo thả thẻ giữa các cột hoặc đổi trạng thái trực tiếp để cập nhật tiến độ
+              {clientFilter !== 'all' ? ` · Đang lọc: ${clientMap.get(clientFilter)?.name || ''}` : ''}
+            </p>
+          </div>
+          <span className="text-xs text-slate-500 tabular-nums">
+            Tổng {myTasks.length} đầu việc
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-5 items-start">
+          {TASK_STATUSES.map((colStatus) => {
+            const colTasks = myTasks.filter((t) => t.status === colStatus);
+            const isOver = dragOverCol === colStatus;
+            return (
+              <div
+                key={colStatus}
+                onDragOver={(e) => {
+                  if (!canEditTasks) return;
+                  e.preventDefault();
+                  setDragOverCol(colStatus);
+                }}
+                onDragLeave={() => setDragOverCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverCol(null);
+                  if (!canEditTasks || !dragTaskId) return;
+                  const task = myTasks.find((t) => t.id === dragTaskId);
+                  if (task && task.status !== colStatus) {
+                    onQuickStatusChange(task, colStatus);
+                  }
+                  setDragTaskId(null);
+                }}
+                className={`rounded-xl border p-3 min-h-[240px] transition-colors ${
+                  isOver
+                    ? 'border-blue-500 bg-blue-50/40'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
+              >
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[colStatus]}`}>
+                    {colStatus}
+                  </span>
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    {colTasks.length}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {colTasks.map((task) => {
+                    const client = clientMap.get(task.clientId);
+                    const overdue = isTaskOverdue(task, today);
+                    return (
+                      <div
+                        key={task.id}
+                        draggable={canEditTasks}
+                        onDragStart={() => setDragTaskId(task.id)}
+                        onDragEnd={() => {
+                          setDragTaskId(null);
+                          setDragOverCol(null);
+                        }}
+                        className={`rounded-lg border border-slate-200 bg-white p-3 space-y-2 transition-colors ${
+                          canEditTasks
+                            ? 'cursor-grab active:cursor-grabbing hover:border-slate-300'
+                            : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onEditTask(task)}
+                          className="text-left w-full cursor-pointer"
+                        >
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {client?.name || 'Doanh nghiệp'} · {task.periodKey}
+                          </p>
+                          <p className="mt-0.5 text-xs font-semibold text-slate-900 leading-snug">
+                            {task.stepOrder}. {task.title}
+                          </p>
+                        </button>
+                        {(task.status === 'Chờ khách' || task.waitingCustomer) && (
+                          <p className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                            <Flag className="h-3 w-3 shrink-0" />
+                            Chờ khách gửi chứng từ
+                          </p>
+                        )}
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${
+                              overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                            }`}
+                          >
+                            {formatDateVN(task.dueDate)}
+                          </span>
+                          {canEditTasks && (
+                            <select
+                              value={task.status}
+                              onChange={(e) =>
+                                onQuickStatusChange(task, e.target.value as TaskStatus)
+                              }
+                              className="h-6 rounded border border-slate-200 bg-white px-1.5 text-[11px] text-slate-700 focus:outline-none"
+                            >
+                              {TASK_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {KANBAN_SHORT[st]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {colTasks.length === 0 && (
+                    <p className="py-8 text-center text-xs text-slate-400">Trống</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Personal Weekly Plan Notes */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Ghi chú kế hoạch tuần ({weekKey})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Lưu trọng tâm, mục tiêu và vướng mắc cá nhân trong tuần này
+            </p>
+          </div>
+          {canEditPlan && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSaveNotes}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? 'Đang lưu...' : 'Lưu ghi chú'}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Trọng tâm tuần
+            </label>
+            <textarea
+              rows={3}
+              disabled={!canEditPlan}
+              value={focus}
+              onChange={(e) => setFocus(e.target.value)}
+              placeholder="Ưu tiên xử lý các doanh nghiệp nào..."
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Mục tiêu hoàn thành
+            </label>
+            <textarea
+              rows={3}
+              disabled={!canEditPlan}
+              value={goals}
+              onChange={(e) => setGoals(e.target.value)}
+              placeholder="Kết quả đầu ra cần đạt cuối tuần..."
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Vướng mắc &amp; Đề xuất
+            </label>
+            <textarea
+              rows={3}
+              disabled={!canEditPlan}
+              value={blockers}
+              onChange={(e) => setBlockers(e.target.value)}
+              placeholder="Khách chậm gửi sao kê, cần hỗ trợ..."
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+            />
+          </div>
+        </div>
+        {savedNotice && (
+          <p className="text-xs font-medium text-emerald-700">
+            Đã lưu ghi chú kế hoạch tuần cá nhân.
+          </p>
+        )}
+      </section>
+    </div>
+  );
+};

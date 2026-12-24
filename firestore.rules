@@ -38,6 +38,10 @@ service cloud.firestore {
       return val is string && val.size() <= 160 && (val == '' || val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'));
     }
 
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 160 && id == id.lower() && id.matches('^[^@\\s/]+@[^@\\s/]+\\.[^@\\s/]+$');
+    }
+
     function isValidPeriodKey(val) {
       return val is string && val.size() == 7 && val.matches('^\\d{4}-(0[1-9]|1[0-2])$');
     }
@@ -99,6 +103,17 @@ service cloud.firestore {
         && isValidEmail(data.email)
         && data.role in ['admin', 'member', 'viewer']
         && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountInvite(data) {
+      return isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.name is string && data.name.size() <= 120
+        && data.role in ['admin', 'member', 'viewer']
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -260,7 +275,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isBootstrappedAdmin() && userId == request.auth.uid && incoming().uid == request.auth.uid && incoming().role == 'admin' && incoming().active == true)
-          || (userId == request.auth.uid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email && incoming().role == 'viewer' && incoming().active == true)
+          || (
+            userId == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && incoming().email == request.auth.token.email.lower()
+            && exists(/databases/$(database)/documents/accountInvites/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/accountInvites/$(request.auth.token.email.lower())).data.active == true
+            && incoming().role == get(/databases/$(database)/documents/accountInvites/$(request.auth.token.email.lower())).data.role
+            && incoming().active == true
+          )
+          || (userId == request.auth.uid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email.lower() && incoming().role == 'viewer' && incoming().active == true)
           || isAdmin()
         );
 
@@ -291,6 +315,35 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // /accountInvites/{inviteEmail} (Admin-managed pre-authorized emails)
+    // -------------------------------------------------------------------------
+    match /accountInvites/{inviteEmail} {
+      allow get: if isValidEmailId(inviteEmail) && (isAdmin() || (isVerified() && inviteEmail == request.auth.token.email.lower()));
+      allow list: if isAdmin() && resource.data.role in ['admin', 'member', 'viewer'];
+
+      allow create: if isAdmin()
+        && isValidEmailId(inviteEmail)
+        && incoming().keys().hasAll(['email', 'name', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidAccountInvite(incoming())
+        && incoming().email == inviteEmail
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidEmailId(inviteEmail)
+        && isValidAccountInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidEmailId(inviteEmail);
     }
 
     // -------------------------------------------------------------------------

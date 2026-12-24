@@ -171,26 +171,39 @@ export const TopBar: React.FC<TopBarProps> = ({
                     Chưa có hoạt động mới.
                   </p>
                 ) : (
-                  notifications.slice(0, 10).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectNotification(item);
-                        setNotifOpen(false);
-                      }}
-                      className={`block w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors cursor-pointer ${
-                        item.unread ? 'bg-blue-50/40' : ''
-                      }`}
-                    >
-                      <p className="text-sm font-medium text-slate-900 truncate">
-                        {item.title}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500 truncate">
-                        {item.subtitle} · {formatDateVN(item.createdAt.slice(0, 10))}
-                      </p>
-                    </button>
-                  ))
+                  notifications.slice(0, 15).map((item) => {
+                    const dt = item.createdAt ? new Date(item.createdAt) : null;
+                    const timeStr =
+                      dt && !Number.isNaN(dt.getTime())
+                        ? `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+                        : '';
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectNotification(item);
+                          setNotifOpen(false);
+                        }}
+                        className={`block w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors cursor-pointer ${
+                          item.unread ? 'bg-blue-50/40' : ''
+                        }`}
+                      >
+                        <p className="text-xs font-semibold text-slate-900 leading-snug">
+                          {item.title}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                          {item.subtitle}
+                          {item.actorName ? ` · ${item.actorName}` : ''}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                          {timeStr ? `${timeStr} · ` : ''}
+                          {formatDateVN(item.createdAt.slice(0, 10))}
+                          {item.unread ? ' · Chưa xem' : ''}
+                        </p>
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>

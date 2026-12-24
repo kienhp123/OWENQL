@@ -21,6 +21,7 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  AccountInvite,
   AccountingTask,
   AuthUser,
   ClientCompany,
@@ -88,7 +89,25 @@ export async function ensureUserAccount(firebaseUser: {
       };
     }
 
-    const role: UserRole = isBootAdmin ? 'admin' : 'viewer';
+    let role: UserRole = isBootAdmin ? 'admin' : 'viewer';
+    if (!isBootAdmin && email) {
+      try {
+        const inviteSnap = await getDoc(doc(db, 'accountInvites', email));
+        if (inviteSnap.exists()) {
+          const inviteData = inviteSnap.data();
+          if (
+            inviteData.active === true &&
+            (inviteData.role === 'admin' ||
+              inviteData.role === 'member' ||
+              inviteData.role === 'viewer')
+          ) {
+            role = inviteData.role;
+          }
+        }
+      } catch {
+        // Fallback safely to viewer if invite check is unavailable
+      }
+    }
     await setDoc(ref, {
       uid: firebaseUser.uid,
       name,
@@ -160,6 +179,82 @@ export async function updateUserAccess(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeAccountInvites(
+  onData: (rows: AccountInvite[]) => void,
+  onError?: (err: Error) => void
+) {
+  const q = query(
+    collection(db, 'accountInvites'),
+    where('role', 'in', ['admin', 'member', 'viewer']),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: AccountInvite[] = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          email: x.email || d.id,
+          name: x.name || '',
+          role: (x.role as UserRole) || 'member',
+          active: x.active !== false,
+          createdBy: x.createdBy || '',
+          createdAt: tsToIso(x.createdAt),
+          updatedAt: tsToIso(x.updatedAt),
+        };
+      });
+      onData(rows.sort((a, b) => a.email.localeCompare(b.email)));
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'accountInvites');
+    }
+  );
+}
+
+export async function saveAccountInvite(
+  actor: AuthUser,
+  payload: { email: string; name: string; role: UserRole; active: boolean }
+) {
+  const cleanEmail = clampStr(payload.email, 160).toLowerCase();
+  const path = `accountInvites/${cleanEmail}`;
+  const ref = doc(db, 'accountInvites', cleanEmail);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: clampStr(payload.name, 120),
+        role: payload.role,
+        active: payload.active,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        email: cleanEmail,
+        name: clampStr(payload.name, 120),
+        role: payload.role,
+        active: payload.active,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return cleanEmail;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeAccountInvite(inviteEmail: string) {
+  const cleanEmail = clampStr(inviteEmail, 160).toLowerCase();
+  try {
+    await deleteDoc(doc(db, 'accountInvites', cleanEmail));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `accountInvites/${cleanEmail}`);
   }
 }
 
@@ -834,7 +929,8 @@ export async function generatePeriodTasksForClients(
   targetClients: ClientCompany[],
   templates: TaskTemplate[],
   existingTasks: AccountingTask[],
-  periodKey: string
+  periodKey: string,
+  options?: { verifyRemote?: boolean }
 ): Promise<number> {
   const sourceTemplates =
     templates.length > 0
@@ -851,50 +947,83 @@ export async function generatePeriodTasksForClients(
     existingTasks.map((t) => `${t.clientId}__${t.periodKey}__${t.stepOrder}`)
   );
 
-  let batch = writeBatch(db);
-  let count = 0;
-  let inBatch = 0;
+  const candidates: Array<{
+    client: ClientCompany;
+    tpl: TaskTemplate;
+    taskId: string;
+  }> = [];
 
   for (const client of targetClients) {
     if (client.status === 'closed') continue;
     for (const tpl of sourceTemplates) {
       const key = `${client.id}__${periodKey}__${tpl.stepOrder}`;
       if (existingKeys.has(key)) continue;
-
-      const active = isTemplateActiveForClient(tpl, client.taxCycle, periodKey);
-      const dueDate = computeDueDate(periodKey, tpl.dueMonthOffset, tpl.dueDay);
       const taskId = `tk_${client.id}_${periodKey.replace('-', '')}_s${tpl.stepOrder}`;
+      candidates.push({ client, tpl, taskId });
+    }
+  }
 
-      batch.set(doc(db, 'tasks', taskId), {
-        clientId: client.id,
-        periodKey,
-        stepOrder: tpl.stepOrder,
-        taskCode: clampStr(tpl.code, 40),
-        title: clampStr(tpl.title, 240),
-        cycleLabel: clampStr(tpl.cycleLabel, 80),
-        dueDate,
-        assigneeId: clampStr(client.assigneeId, 128),
-        priority: tpl.stepOrder === 2 || tpl.stepOrder === 5 || tpl.stepOrder === 6 || tpl.stepOrder === 7 ? 'Cao' : 'Trung bình',
-        status: active ? 'Cần làm' : 'Không áp dụng',
-        waitingCustomer: false,
-        dependsOnSteps: (tpl.dependsOnSteps || []).slice(0, 5),
-        notes: clampStr(
-          active ? tpl.notes : `Tự động chuyển Không áp dụng cho kỳ ${periodKey} (DN khai ${client.taxCycle === 'monthly' ? 'tháng' : 'quý'}).`,
-          2000
-        ),
-        completedAt: '',
-        createdBy: actor.uid,
-        createdByName: clampStr(actor.name, 120),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      count++;
-      inBatch++;
-      if (inBatch >= 400) {
-        await batch.commit();
-        batch = writeBatch(db);
-        inBatch = 0;
-      }
+  if (candidates.length === 0) return 0;
+
+  let toCreate = candidates;
+  if (options?.verifyRemote) {
+    const checks = await Promise.all(
+      candidates.map(async (c) => {
+        try {
+          const snap = await getDoc(doc(db, 'tasks', c.taskId));
+          return snap.exists() ? null : c;
+        } catch {
+          return null;
+        }
+      })
+    );
+    toCreate = checks.filter((x): x is NonNullable<typeof x> => x !== null);
+  }
+
+  if (toCreate.length === 0) return 0;
+
+  let batch = writeBatch(db);
+  let count = 0;
+  let inBatch = 0;
+
+  for (const { client, tpl, taskId } of toCreate) {
+    const active = isTemplateActiveForClient(tpl, client.taxCycle, periodKey);
+    const dueDate = computeDueDate(periodKey, tpl.dueMonthOffset, tpl.dueDay);
+
+    batch.set(doc(db, 'tasks', taskId), {
+      clientId: client.id,
+      periodKey,
+      stepOrder: tpl.stepOrder,
+      taskCode: clampStr(tpl.code, 40),
+      title: clampStr(tpl.title, 240),
+      cycleLabel: clampStr(tpl.cycleLabel, 80),
+      dueDate,
+      assigneeId: clampStr(client.assigneeId, 128),
+      priority:
+        tpl.stepOrder === 2 || tpl.stepOrder === 5 || tpl.stepOrder === 6 || tpl.stepOrder === 7
+          ? 'Cao'
+          : 'Trung bình',
+      status: active ? 'Cần làm' : 'Không áp dụng',
+      waitingCustomer: false,
+      dependsOnSteps: (tpl.dependsOnSteps || []).slice(0, 5),
+      notes: clampStr(
+        active
+          ? tpl.notes
+          : `Tự động chuyển Không áp dụng cho kỳ ${periodKey} (DN khai ${client.taxCycle === 'monthly' ? 'tháng' : 'quý'}).`,
+        2000
+      ),
+      completedAt: '',
+      createdBy: actor.uid,
+      createdByName: clampStr(actor.name, 120),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    count++;
+    inBatch++;
+    if (inBatch >= 400) {
+      await batch.commit();
+      batch = writeBatch(db);
+      inBatch = 0;
     }
   }
 

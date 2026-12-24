@@ -38,6 +38,17 @@ export interface AuthUser {
   updatedAt: string;
 }
 
+export interface AccountInvite {
+  id: string; // lowercase email
+  email: string;
+  name: string;
+  role: UserRole;
+  active: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Member {
   id: string;
   name: string;

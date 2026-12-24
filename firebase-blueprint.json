@@ -201,6 +201,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["scope", "weekKey", "memberId", "ownerEmail", "focus", "goals", "blockers", "updatedBy", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "AccountInvite": {
+      "title": "AccountInvite",
+      "description": "Pre-authorized Google account email and role granted automatically on first sign-in.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -243,6 +258,10 @@
     "/weeklyPlans/{planId}": {
       "schema": { "$ref": "#/entities/WeeklyPlan" },
       "description": "General firm and personal accountant weekly plans."
+    },
+    "/accountInvites/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Pre-authorized account invites keyed by lowercase Google email."
     }
   }
 }

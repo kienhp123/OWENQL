@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
 import {
+  AccountInvite,
   AccountingTask,
   ActivityNotification,
   AuthUser,
@@ -20,6 +21,7 @@ import {
   fetchNotifLastSeen,
   generatePeriodTasksForClients,
   markNotificationsSeen,
+  removeAccountInvite,
   removeClient,
   removeContract,
   removeInvoice,
@@ -27,6 +29,7 @@ import {
   removeTask,
   removeTaskTemplate,
   removeTaxRecord,
+  saveAccountInvite,
   saveClient,
   saveContract,
   saveInvoice,
@@ -37,6 +40,7 @@ import {
   saveWeeklyPlan,
   seedAccountingDemoData,
   seedDefaultTaskTemplates,
+  subscribeAccountInvites,
   subscribeClients,
   subscribeContracts,
   subscribeInvoices,
@@ -60,7 +64,9 @@ import { ClientWorkspaceView } from './components/ClientWorkspaceView';
 import { TasksWorkspace } from './components/TasksWorkspace';
 import { TaxesView } from './components/TaxesView';
 import { BillingView } from './components/BillingView';
-import { CatalogView, PlansView } from './components/PlansAndCatalogView';
+import { CatalogView } from './components/PlansAndCatalogView';
+import { GeneralPlanView } from './components/GeneralPlanView';
+import { PersonalPlanView } from './components/PersonalPlanView';
 import { AccountsView, TeamView } from './components/TeamAndAccountsView';
 import {
   ClientModal,
@@ -94,10 +100,16 @@ function AppShell() {
   const [taxRecords, setTaxRecords] = useState<TaxRecord[]>([]);
   const [plans, setPlans] = useState<WeeklyPlan[]>([]);
   const [users, setUsers] = useState<AuthUser[]>([]);
+  const [accountInvites, setAccountInvites] = useState<AccountInvite[]>([]);
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
   const [seeding, setSeeding] = useState(false);
+
+  const [clientsLoaded, setClientsLoaded] = useState(false);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const autoGenCheckedRef = useRef<Set<string>>(new Set());
 
   // Modal states
   const [clientModal, setClientModal] = useState<{ open: boolean; editing: ClientCompany | null }>({ open: false, editing: null });
@@ -147,24 +159,95 @@ function AppShell() {
 
   // Firestore live subscriptions gated on auth
   useEffect(() => {
-    if (!authReady || !currentUser) return;
+    if (!authReady || !currentUser) {
+      setClientsLoaded(false);
+      setTasksLoaded(false);
+      setTemplatesLoaded(false);
+      autoGenCheckedRef.current.clear();
+      return;
+    }
     const unsubs = [
       subscribeMembers(setMembers, (err) => {
         showToast(`Lỗi tải danh sách nhân sự: ${err.message}`, 'err');
       }),
-      subscribeClients(setClients),
+      subscribeClients((rows) => {
+        setClients(rows);
+        setClientsLoaded(true);
+      }),
       subscribeContracts(setContracts),
       subscribeInvoices(setInvoices),
-      subscribeTasks(setTasks),
-      subscribeTaskTemplates(setTemplates),
+      subscribeTasks((rows) => {
+        setTasks(rows);
+        setTasksLoaded(true);
+      }),
+      subscribeTaskTemplates((rows) => {
+        setTemplates(rows);
+        setTemplatesLoaded(true);
+      }),
       subscribeTaxRecords(setTaxRecords),
       subscribeWeeklyPlans(setPlans),
     ];
     if (currentUser.role === 'admin') {
       unsubs.push(subscribeUsers(setUsers, () => {}));
+      unsubs.push(
+        subscribeAccountInvites(setAccountInvites, (err) => {
+          showToast(`Lỗi tải danh sách tài khoản chờ: ${err.message}`, 'err');
+        })
+      );
     }
     return () => unsubs.forEach((fn) => fn());
   }, [authReady, currentUser?.uid, currentUser?.role]);
+
+  // Automatically initialize missing standard recurring tasks for the current month
+  // when an admin or member opens the app in a new period (no manual click required).
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    if (currentUser.role === 'viewer') return;
+    if (!clientsLoaded || !tasksLoaded || !templatesLoaded) return;
+
+    const todayPeriod = getCurrentPeriodKey();
+    const activeClients = clients.filter((c) => c.status === 'active');
+    if (activeClients.length === 0) return;
+
+    const stepOrders =
+      templates.length > 0
+        ? templates.map((t) => t.stepOrder)
+        : [1, 2, 3, 4, 5, 6, 7];
+
+    const existingKeys = new Set(
+      tasks
+        .filter((t) => t.periodKey === todayPeriod)
+        .map((t) => `${t.clientId}__${t.stepOrder}`)
+    );
+
+    const clientsNeedingInit = activeClients.filter((c) => {
+      const guardKey = `${todayPeriod}__${c.id}`;
+      if (autoGenCheckedRef.current.has(guardKey)) return false;
+      autoGenCheckedRef.current.add(guardKey);
+      return stepOrders.some((step) => !existingKeys.has(`${c.id}__${step}`));
+    });
+
+    if (clientsNeedingInit.length === 0) return;
+
+    void generatePeriodTasksForClients(
+      currentUser,
+      clientsNeedingInit,
+      templates,
+      tasks,
+      todayPeriod,
+      { verifyRemote: true }
+    )
+      .then((added) => {
+        if (added > 0) {
+          showToast(
+            `Đã tự động khởi tạo ${added} đầu việc chuẩn cho kỳ ${todayPeriod.slice(5)}/${todayPeriod.slice(0, 4)}.`
+          );
+        }
+      })
+      .catch(() => {
+        // Allow retry on next session; manual button remains available.
+      });
+  }, [authReady, currentUser, clientsLoaded, tasksLoaded, templatesLoaded, clients, tasks, templates]);
 
   const handleSignIn = async () => {
     setAuthLoading(true);
@@ -198,38 +281,90 @@ function AppShell() {
     [clients, selectedClientId]
   );
 
-  // Recent Activity Notifications
+  // Recent Activity Notifications (sorted by updatedAt DESC before slicing so every change surfaces)
   const notifications = useMemo<ActivityNotification[]>(() => {
+    const clientMap = new Map(clients.map((c) => [c.id, c]));
+    const memberMap = new Map(members.map((m) => [m.id, m]));
     const items: ActivityNotification[] = [];
-    for (const t of tasks.slice(0, 8)) {
-      const client = clients.find((c) => c.id === t.clientId);
+
+    const recentTasks = tasks
+      .slice()
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      .slice(0, 12);
+    for (const t of recentTasks) {
+      const client = clientMap.get(t.clientId);
+      const assignee = memberMap.get(t.assigneeId);
       items.push({
-        id: `t_${t.id}`,
+        id: `t_${t.id}_${t.updatedAt}`,
         kind: 'task',
         targetId: t.id,
         clientId: t.clientId,
-        title: `${t.stepOrder}. ${t.title} — ${t.status}`,
-        subtitle: client?.name || 'Doanh nghiệp',
-        actorName: t.createdByName,
+        title: `${t.stepOrder}. ${t.title} → ${t.status}`,
+        subtitle: `${client?.name || 'Doanh nghiệp'} · Kỳ ${t.periodKey}`,
+        actorName: assignee?.name || t.createdByName || '',
         createdAt: t.updatedAt,
         unread: !lastSeenAt || t.updatedAt > lastSeenAt,
       });
     }
-    for (const c of clients.slice(0, 4)) {
+
+    const recentTaxes = taxRecords
+      .slice()
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      .slice(0, 5);
+    for (const tx of recentTaxes) {
+      const client = clientMap.get(tx.clientId);
       items.push({
-        id: `c_${c.id}`,
+        id: `tx_${tx.id}_${tx.updatedAt}`,
+        kind: 'tax',
+        targetId: tx.id,
+        clientId: tx.clientId,
+        title: `Cập nhật sổ thuế kỳ ${tx.periodKey}`,
+        subtitle: client?.name || 'Doanh nghiệp',
+        actorName: tx.createdByName || '',
+        createdAt: tx.updatedAt,
+        unread: !lastSeenAt || tx.updatedAt > lastSeenAt,
+      });
+    }
+
+    const recentInvoices = invoices
+      .slice()
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      .slice(0, 5);
+    for (const inv of recentInvoices) {
+      const client = clientMap.get(inv.clientId);
+      items.push({
+        id: `inv_${inv.id}_${inv.updatedAt}`,
+        kind: 'invoice',
+        targetId: inv.id,
+        clientId: inv.clientId,
+        title: `Hóa đơn ${inv.invoiceNo} · ${inv.periodKey}`,
+        subtitle: client?.name || 'Doanh nghiệp',
+        actorName: inv.createdByName || '',
+        createdAt: inv.updatedAt,
+        unread: !lastSeenAt || inv.updatedAt > lastSeenAt,
+      });
+    }
+
+    const recentClients = clients
+      .slice()
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      .slice(0, 4);
+    for (const c of recentClients) {
+      items.push({
+        id: `c_${c.id}_${c.updatedAt}`,
         kind: 'client',
         targetId: c.id,
         clientId: c.id,
         title: `Hồ sơ: ${c.name}`,
         subtitle: `MST ${c.taxCode}`,
-        actorName: c.createdByName,
+        actorName: c.createdByName || '',
         createdAt: c.updatedAt,
         unread: !lastSeenAt || c.updatedAt > lastSeenAt,
       });
     }
-    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 12);
-  }, [tasks, clients, lastSeenAt]);
+
+    return items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 15);
+  }, [tasks, clients, members, taxRecords, invoices, lastSeenAt]);
 
   const handlePrimaryAction = () => {
     if (activeSection === 'clients' && !selectedClient) {
@@ -342,6 +477,10 @@ function AppShell() {
               seeding={seeding}
               onSeedDemo={handleSeedDemo}
               onBulkGeneratePeriod={() => handleBulkGeneratePeriod()}
+              onQuickStatusChange={async (task, status: TaskStatus) => {
+                await quickUpdateTaskStatus(task, status);
+                showToast(`Đã cập nhật trạng thái: ${status}`);
+              }}
               onNavigate={handleNavigate}
               onOpenClientModal={() => setClientModal({ open: true, editing: null })}
             />
@@ -438,18 +577,59 @@ function AppShell() {
             />
           )}
 
-          {(activeSection === 'general-plan' || activeSection === 'personal-plan') && (
-            <PlansView
-              scope={activeSection === 'general-plan' ? 'general' : 'member'}
+          {activeSection === 'general-plan' && (
+            <GeneralPlanView
               weekKey={weekKey}
               onChangeWeek={setWeekKey}
+              periodKey={periodKey}
+              onChangePeriod={setPeriodKey}
               currentUser={currentUser}
               members={members}
+              clients={clients}
+              contracts={contracts}
+              invoices={invoices}
+              tasks={tasks}
+              taxRecords={taxRecords}
               plans={plans}
               onSavePlan={async (payload) => {
                 await saveWeeklyPlan(currentUser, payload);
-                showToast('Đã lưu kế hoạch tuần.');
+                showToast('Đã lưu chỉ đạo kế hoạch chung.');
               }}
+              onQuickStatusChange={async (task, status: TaskStatus) => {
+                await quickUpdateTaskStatus(task, status);
+                showToast(`Đã cập nhật trạng thái: ${status}`);
+              }}
+              onEditTask={(t) => setTaskModal({ open: true, editing: t })}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {activeSection === 'personal-plan' && (
+            <PersonalPlanView
+              weekKey={weekKey}
+              onChangeWeek={setWeekKey}
+              periodKey={periodKey}
+              onChangePeriod={setPeriodKey}
+              currentUser={currentUser}
+              members={members}
+              clients={clients}
+              tasks={tasks}
+              templates={templates}
+              taxRecords={taxRecords}
+              plans={plans}
+              onSavePlan={async (payload) => {
+                await saveWeeklyPlan(currentUser, payload);
+                showToast('Đã lưu kế hoạch cá nhân.');
+              }}
+              onQuickStatusChange={async (task, status: TaskStatus) => {
+                await quickUpdateTaskStatus(task, status);
+                showToast(`Đã cập nhật trạng thái: ${status}`);
+              }}
+              onEditTask={(t) => setTaskModal({ open: true, editing: t })}
+              onSelectClient={(id) => handleNavigate('clients', id)}
+              onAddOrEditTax={(clientId, existing) =>
+                setTaxModal({ open: true, editing: existing || null, clientId })
+              }
             />
           )}
 
@@ -487,9 +667,18 @@ function AppShell() {
             <AccountsView
               currentUser={currentUser}
               users={users}
+              invites={accountInvites}
               onUpdateAccess={async (uid, payload) => {
                 await updateUserAccess(uid, payload);
                 showToast('Đã cập nhật quyền truy cập.');
+              }}
+              onSaveInvite={async (payload) => {
+                await saveAccountInvite(currentUser, payload);
+                showToast(`Đã cấp quyền trước cho ${payload.email}.`);
+              }}
+              onDeleteInvite={async (inviteEmail) => {
+                await removeAccountInvite(inviteEmail);
+                showToast(`Đã xóa lời mời ${inviteEmail}.`);
               }}
             />
           )}
@@ -503,8 +692,40 @@ function AppShell() {
           members={members}
           onClose={() => setClientModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveClient(currentUser, data, clientModal.editing?.id);
-            showToast(clientModal.editing ? 'Đã cập nhật doanh nghiệp.' : 'Đã thêm doanh nghiệp mới.');
+            const savedId = await saveClient(currentUser, data, clientModal.editing?.id);
+            if (!clientModal.editing && savedId && data.status === 'active') {
+              const newClientObj: ClientCompany = {
+                ...data,
+                id: savedId,
+                createdBy: currentUser.uid,
+                createdByName: currentUser.name,
+                createdAt: '',
+                updatedAt: '',
+              };
+              const targetPeriods = Array.from(
+                new Set([periodKey, getCurrentPeriodKey()])
+              );
+              let totalAdded = 0;
+              for (const pKey of targetPeriods) {
+                totalAdded += await generatePeriodTasksForClients(
+                  currentUser,
+                  [newClientObj],
+                  templates,
+                  tasks,
+                  pKey,
+                  { verifyRemote: true }
+                );
+              }
+              showToast(
+                totalAdded > 0
+                  ? `Đã thêm doanh nghiệp và tự động tạo ${totalAdded} đầu việc chuẩn.`
+                  : 'Đã thêm doanh nghiệp mới.'
+              );
+            } else {
+              showToast(
+                clientModal.editing ? 'Đã cập nhật doanh nghiệp.' : 'Đã thêm doanh nghiệp mới.'
+              );
+            }
           }}
         />
       )}
