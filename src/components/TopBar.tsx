@@ -108,9 +108,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => onNavigate(isMember ? 'personal-plan' : 'overview', null)}
-            className="text-slate-500 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer font-medium"
           >
-            Sổ Kế Toán
+            <img
+              src={`${import.meta.env.BASE_URL}assets/aistudio/logo_owen_141586aa.png`}
+              alt=""
+              className="h-5 w-auto object-contain lg:hidden"
+            />
+            <span>OWEN Ltd.</span>
           </button>
           <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
           {activeSection === 'clients' && selectedClient ? (

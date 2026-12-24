@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  Building2,
   Database,
   Landmark,
   RefreshCw,
@@ -264,11 +263,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return (
       <div className="mx-auto max-w-4xl py-10">
         <div className="rounded-xl border border-slate-200 bg-white p-8 sm:p-12 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-            <Building2 className="h-6 w-6" />
-          </div>
+          <img
+            src={`${import.meta.env.BASE_URL}assets/aistudio/logo_owen_141586aa.png`}
+            alt="OWEN Ltd."
+            className="mx-auto h-12 w-auto object-contain"
+          />
           <h1 className="mt-5 text-2xl font-semibold tracking-tight text-slate-900">
-            Chào mừng đến với Sổ Kế Toán
+            Chào mừng đến với OWEN Ltd.
           </h1>
           <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-slate-600">
             Hệ thống chưa có dữ liệu khách hàng. Bạn có thể tự thêm doanh nghiệp đầu tiên hoặc nạp

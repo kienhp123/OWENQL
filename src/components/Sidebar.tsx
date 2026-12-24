@@ -94,11 +94,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
           className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md cursor-pointer"
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-xs font-bold text-white shrink-0">
-            SK
-          </span>
+          <img
+            src={`${import.meta.env.BASE_URL}assets/aistudio/logo_owen_141586aa.png`}
+            alt="OWEN Ltd."
+            className="h-8 w-auto object-contain shrink-0"
+          />
           <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            Sổ Kế Toán
+            OWEN Ltd.
           </span>
         </button>
         <button

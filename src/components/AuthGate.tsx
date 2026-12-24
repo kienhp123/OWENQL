@@ -13,11 +13,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({ loading, error, onSignIn }) 
       {/* Left Narrative Column */}
       <div className="flex flex-1 flex-col justify-between bg-slate-900 px-8 py-12 text-white lg:px-16 lg:py-16">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-sm font-bold text-slate-900">
-            SK
+          <div className="flex items-center justify-center rounded-lg bg-white px-2.5 py-1.5 shadow-sm">
+            <img
+              src={`${import.meta.env.BASE_URL}assets/aistudio/logo_owen_141586aa.png`}
+              alt="OWEN Ltd."
+              className="h-8 w-auto object-contain"
+            />
           </div>
-          <span className="text-lg font-semibold tracking-tight whitespace-nowrap">
-            Sổ Kế Toán
+          <span className="text-lg font-semibold tracking-tight whitespace-nowrap text-white">
+            OWEN Ltd.
           </span>
         </div>
 
