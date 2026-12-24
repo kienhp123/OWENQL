@@ -129,7 +129,11 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         memberMap.get(client.assigneeId)?.name || '',
         ...stepHeaders.map((s) => {
           const found = cTasks.find((t) => t.stepOrder === s.stepOrder);
-          return found ? `${found.status} (${formatDateVN(found.dueDate)})` : 'Chưa tạo';
+          if (!found) return 'Chưa tạo';
+          const actualPart = found.completedAt
+            ? ` | HT thực tế ${formatDateVN(found.completedAt)}`
+            : '';
+          return `${found.status} (Hạn ${formatDateVN(found.dueDate)}${actualPart})`;
         }),
       ];
     });
@@ -448,24 +452,26 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                           </p>
                         )}
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                          <span
-                            className={`font-mono text-[11px] tabular-nums ${
-                              overdue
-                                ? 'font-semibold text-red-600'
-                                : task.status === 'Hoàn thành' &&
-                                  task.completedAt &&
-                                  task.dueDate &&
-                                  task.completedAt > task.dueDate
-                                ? 'font-semibold text-red-600'
-                                : task.status === 'Hoàn thành' && task.completedAt
-                                ? 'text-emerald-700'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            {task.status === 'Hoàn thành' && task.completedAt
-                              ? `Thực tế ${formatDateVN(task.completedAt).slice(0, 5)}`
-                              : formatDateVN(task.dueDate)}
-                          </span>
+                          <div className="flex flex-col leading-tight min-w-0">
+                            <span
+                              className={`font-mono text-[11px] tabular-nums ${
+                                overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                              }`}
+                            >
+                              Hạn: {formatDateVN(task.dueDate)}
+                            </span>
+                            {task.completedAt && (
+                              <span
+                                className={`font-mono text-[10px] font-medium tabular-nums ${
+                                  task.dueDate && task.completedAt > task.dueDate
+                                    ? 'text-red-600'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                HT: {formatDateVN(task.completedAt)}
+                              </span>
+                            )}
+                          </div>
                           {canEdit && (
                             <select
                               value={task.status}

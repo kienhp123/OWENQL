@@ -539,6 +539,34 @@ export function daysUntil(dateStr: string, today = getTodayStr()): number | null
   return Math.ceil((targetMs - todayMs) / (1000 * 60 * 60 * 24));
 }
 
+export function getActualVsDueLabel(
+  actualDate: string,
+  dueDate: string,
+  compact = false
+): { text: string; cls: string } | null {
+  if (!actualDate || !dueDate) return null;
+  const actualMs = new Date(`${actualDate}T00:00:00`).getTime();
+  const dueMs = new Date(`${dueDate}T00:00:00`).getTime();
+  if (Number.isNaN(actualMs) || Number.isNaN(dueMs)) return null;
+  const diffDays = Math.round((actualMs - dueMs) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) {
+    return {
+      text: compact ? `Sớm ${Math.abs(diffDays)}n` : `Sớm ${Math.abs(diffDays)} ngày so với hạn`,
+      cls: 'text-emerald-700',
+    };
+  }
+  if (diffDays === 0) {
+    return {
+      text: compact ? 'Đúng hạn' : 'Hoàn thành đúng hạn',
+      cls: 'text-emerald-700',
+    };
+  }
+  return {
+    text: compact ? `Trễ ${diffDays}n` : `Trễ ${diffDays} ngày so với hạn`,
+    cls: 'text-red-600',
+  };
+}
+
 export function makeSafeDocId(prefix: string, raw?: string): string {
   const cleaned = (raw || '')
     .toLowerCase()

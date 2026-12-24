@@ -1099,10 +1099,11 @@ export async function saveTask(
     id || `tk_${payload.clientId}_${payload.periodKey.replace('-', '')}_s${payload.stepOrder}`;
   const path = `tasks/${docId}`;
   try {
-    const completedAt =
-      payload.status === 'Hoàn thành'
-        ? payload.completedAt || getTodayStr()
-        : '';
+    const completedAt = payload.completedAt
+      ? clampStr(payload.completedAt, 20)
+      : payload.status === 'Hoàn thành'
+      ? getTodayStr()
+      : '';
     const waitingCustomer = payload.status === 'Chờ khách' ? true : Boolean(payload.waitingCustomer);
     if (id) {
       const updatePayload: Record<string, unknown> = {
@@ -1173,6 +1174,27 @@ export async function quickUpdateTaskStatus(
           : '',
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateTaskCompletedDate(
+  task: AccountingTask,
+  completedAt: string
+) {
+  const path = `tasks/${task.id}`;
+  const cleanDate = clampStr(completedAt.trim(), 20);
+  try {
+    const payload: Record<string, unknown> = {
+      completedAt: cleanDate,
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanDate && task.status !== 'Hoàn thành') {
+      payload.status = 'Hoàn thành';
+      payload.waitingCustomer = false;
+    }
+    await updateDoc(doc(db, 'tasks', task.id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

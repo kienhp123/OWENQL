@@ -32,6 +32,7 @@ import {
   formatPeriodLabel,
   formatVNDCompact,
   formatWeekRange,
+  getActualVsDueLabel,
   getCurrentISOWeek,
   getISOWeekStartDate,
   getMissingDependencies,
@@ -66,6 +67,7 @@ interface PersonalPlanViewProps {
     blockers: string;
   }) => Promise<void>;
   onQuickStatusChange: (task: AccountingTask, status: TaskStatus) => void;
+  onUpdateCompletedDate: (task: AccountingTask, completedAt: string) => void;
   onEditTask: (task: AccountingTask) => void;
   onSelectClient: (clientId: string) => void;
   onAddOrEditTax: (clientId: string, existing?: TaxRecord) => void;
@@ -130,6 +132,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
   plans,
   onSavePlan,
   onQuickStatusChange,
+  onUpdateCompletedDate,
   onEditTask,
   onSelectClient,
   onAddOrEditTax,
@@ -503,6 +506,55 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
           }`}
         >
           {formatDateVN(task.dueDate)}
+        </td>
+        <td className="py-2.5 px-2.5 whitespace-nowrap">
+          {(() => {
+            const hint = task.completedAt
+              ? getActualVsDueLabel(task.completedAt, task.dueDate, true)
+              : null;
+            const isLate = Boolean(
+              task.completedAt && task.dueDate && task.completedAt > task.dueDate
+            );
+            if (canEditTasks) {
+              return (
+                <div className="flex flex-col gap-0.5">
+                  <input
+                    type="date"
+                    value={task.completedAt || ''}
+                    aria-label={`Ngày hoàn thành thực tế: ${task.title}`}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+                      onUpdateCompletedDate(task, val);
+                    }}
+                    className={`h-7 w-[124px] rounded border bg-white px-1.5 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none ${
+                      isLate
+                        ? 'border-red-200 text-red-700'
+                        : task.completedAt
+                        ? 'border-emerald-200 text-emerald-800'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  />
+                  {hint && (
+                    <span className={`text-[10px] font-medium leading-none ${hint.cls}`}>
+                      {hint.text}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+            return task.completedAt ? (
+              <span
+                className={`font-mono text-xs tabular-nums ${
+                  isLate ? 'font-semibold text-red-600' : 'text-emerald-700'
+                }`}
+              >
+                {formatDateVN(task.completedAt)}
+              </span>
+            ) : (
+              <span className="text-xs text-slate-400">—</span>
+            );
+          })()}
         </td>
         <td className="py-3 pl-3 pr-4 whitespace-nowrap text-right">
           {canEditTasks ? (
@@ -915,6 +967,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                 <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
                   <th className="py-2 pl-4 pr-3">Đầu việc &amp; Doanh nghiệp</th>
                   <th className="py-2 px-3 whitespace-nowrap">Hạn chót</th>
+                  <th className="py-2 px-2.5 whitespace-nowrap">HT thực tế</th>
                   <th className="py-2 pl-3 pr-4 text-right whitespace-nowrap">Cập nhật</th>
                 </tr>
               </thead>
@@ -1146,6 +1199,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                   <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
                     <th className="py-2 pl-4 pr-3">Đầu việc</th>
                     <th className="py-2 px-3 whitespace-nowrap">Hạn</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">HT thực tế</th>
                     <th className="py-2 pl-3 pr-4 text-right whitespace-nowrap">Trạng thái</th>
                   </tr>
                 </thead>
@@ -1180,6 +1234,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                   <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
                     <th className="py-2 pl-4 pr-3">Đầu việc</th>
                     <th className="py-2 px-3 whitespace-nowrap">Hạn</th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">HT thực tế</th>
                     <th className="py-2 pl-3 pr-4 text-right whitespace-nowrap">Trạng thái</th>
                   </tr>
                 </thead>
@@ -1307,19 +1362,24 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                           </p>
                         )}
                         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-                          <span
-                            className={`font-mono text-[11px] tabular-nums ${
-                              overdue || completedLate
-                                ? 'font-semibold text-red-600'
-                                : task.status === 'Hoàn thành' && task.completedAt
-                                ? 'text-emerald-700'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            {task.status === 'Hoàn thành' && task.completedAt
-                              ? `Thực tế ${formatDateVN(task.completedAt).slice(0, 5)}`
-                              : formatDateVN(task.dueDate)}
-                          </span>
+                          <div className="flex flex-col leading-tight min-w-0">
+                            <span
+                              className={`font-mono text-[11px] tabular-nums ${
+                                overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                              }`}
+                            >
+                              Hạn: {formatDateVN(task.dueDate).slice(0, 5)}
+                            </span>
+                            {task.completedAt && (
+                              <span
+                                className={`font-mono text-[10px] font-medium tabular-nums ${
+                                  completedLate ? 'text-red-600' : 'text-emerald-700'
+                                }`}
+                              >
+                                HT: {formatDateVN(task.completedAt).slice(0, 5)}
+                              </span>
+                            )}
+                          </div>
                           {canEditTasks && (
                             <select
                               value={task.status}

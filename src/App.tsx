@@ -61,6 +61,7 @@ import {
   subscribeWeeklyPlans,
   subscribeWorkflowSteps,
   swapWorkflowStepOrder,
+  updateTaskCompletedDate,
   updateUserAccess,
   quickUpdateTaskStatus,
 } from './services/firestoreService';
@@ -619,6 +620,22 @@ function AppShell() {
     showToast(`Đã cập nhật trạng thái: ${status}`);
   };
 
+  const handleUpdateTaskCompletedDate = async (
+    task: AccountingTask,
+    completedAt: string
+  ) => {
+    await updateTaskCompletedDate(task, completedAt);
+    if (completedAt) {
+      showToast(
+        task.status !== 'Hoàn thành'
+          ? `Đã ghi nhận HT thực tế ${formatDateVN(completedAt)} và chuyển sang Hoàn thành.`
+          : `Đã cập nhật ngày HT thực tế: ${formatDateVN(completedAt)}.`
+      );
+    } else {
+      showToast('Đã xóa ngày hoàn thành thực tế.');
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
@@ -717,6 +734,7 @@ function AppShell() {
               }}
               onGenerateTasksForClient={(c) => handleBulkGeneratePeriod([c])}
               onQuickStatusChange={handleQuickStatusChange}
+              onUpdateCompletedDate={handleUpdateTaskCompletedDate}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onAddContract={(clientId) => setContractModal({ open: true, editing: null, clientId })}
               onEditContract={(ct) => setContractModal({ open: true, editing: ct })}
@@ -811,6 +829,7 @@ function AppShell() {
                 showToast('Đã lưu kế hoạch cá nhân.');
               }}
               onQuickStatusChange={handleQuickStatusChange}
+              onUpdateCompletedDate={handleUpdateTaskCompletedDate}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onSelectClient={(id) => handleNavigate('clients', id)}
               onAddOrEditTax={(clientId, existing) =>

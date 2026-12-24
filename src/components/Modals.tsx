@@ -19,25 +19,7 @@ import {
   TemplateCycle,
   WorkflowStep,
 } from '../types';
-import { computeTaxTotals, formatDateVN, formatVND, getTodayStr, TASK_STATUSES, WORKFLOW_PHASES } from '../utils/accounting';
-
-function getActualVsDueLabel(
-  actualDate: string,
-  dueDate: string
-): { text: string; cls: string } | null {
-  if (!actualDate || !dueDate) return null;
-  const actualMs = new Date(`${actualDate}T00:00:00`).getTime();
-  const dueMs = new Date(`${dueDate}T00:00:00`).getTime();
-  if (Number.isNaN(actualMs) || Number.isNaN(dueMs)) return null;
-  const diffDays = Math.round((actualMs - dueMs) / (1000 * 60 * 60 * 24));
-  if (diffDays < 0) {
-    return { text: `Sớm ${Math.abs(diffDays)} ngày so với hạn`, cls: 'text-emerald-700' };
-  }
-  if (diffDays === 0) {
-    return { text: 'Hoàn thành đúng hạn', cls: 'text-emerald-700' };
-  }
-  return { text: `Trễ ${diffDays} ngày so với hạn`, cls: 'text-red-600' };
-}
+import { computeTaxTotals, formatDateVN, formatVND, getActualVsDueLabel, getTodayStr, TASK_STATUSES, WORKFLOW_PHASES } from '../utils/accounting';
 
 interface ModalShellProps {
   title: string;
@@ -518,8 +500,7 @@ export const TaskModal: React.FC<{
     if (status === 'Hoàn thành' && !completedAt) setCompletedAt(getTodayStr());
   }, [status]);
 
-  const actualHint =
-    status === 'Hoàn thành' ? getActualVsDueLabel(completedAt, dueDate) : null;
+  const actualHint = completedAt ? getActualVsDueLabel(completedAt, dueDate) : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -540,7 +521,7 @@ export const TaskModal: React.FC<{
         waitingCustomer,
         dependsOnSteps: initial?.dependsOnSteps || [],
         notes,
-        completedAt: status === 'Hoàn thành' ? completedAt || getTodayStr() : '',
+        completedAt: status === 'Hoàn thành' ? completedAt || getTodayStr() : completedAt,
       });
       onClose();
     } finally {
@@ -614,38 +595,71 @@ export const TaskModal: React.FC<{
             Gắn cờ Chờ khách hàng (thiếu chứng từ/sao kê)
           </label>
         </div>
-        {status === 'Hoàn thành' && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3.5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-              <div className="flex-1 max-w-[240px]">
-                <label className="block text-xs font-semibold text-emerald-900 mb-1">
-                  Ngày hoàn thành thực tế *
-                </label>
-                <input
-                  type="date"
-                  required
-                  className={inputCls}
-                  value={completedAt}
-                  onChange={(e) => setCompletedAt(e.target.value)}
-                />
-              </div>
-              <div className="flex items-center gap-2">
+        <div
+          className={`rounded-lg border p-3.5 ${
+            status === 'Hoàn thành' || completedAt
+              ? 'border-emerald-200 bg-emerald-50/50'
+              : 'border-slate-200 bg-slate-50/60'
+          }`}
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex-1 max-w-[240px]">
+              <label
+                className={`block text-xs font-semibold mb-1 ${
+                  status === 'Hoàn thành' ? 'text-emerald-900' : 'text-slate-700'
+                }`}
+              >
+                Ngày hoàn thành thực tế{status === 'Hoàn thành' ? ' *' : ''}
+              </label>
+              <input
+                type="date"
+                required={status === 'Hoàn thành'}
+                className={inputCls}
+                value={completedAt}
+                onChange={(e) => setCompletedAt(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCompletedAt(getTodayStr())}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Hôm nay
+              </button>
+              {completedAt && status !== 'Hoàn thành' && (
                 <button
                   type="button"
-                  onClick={() => setCompletedAt(getTodayStr())}
-                  className="h-9 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                  onClick={() => {
+                    setStatus('Hoàn thành');
+                    setWaitingCustomer(false);
+                  }}
+                  className="h-9 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
                 >
-                  Hôm nay
+                  Đánh dấu Hoàn thành
                 </button>
-              </div>
+              )}
+              {completedAt && status !== 'Hoàn thành' && (
+                <button
+                  type="button"
+                  onClick={() => setCompletedAt('')}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-50 cursor-pointer"
+                >
+                  Xóa
+                </button>
+              )}
             </div>
-            {actualHint && (
-              <p className={`mt-1.5 text-xs font-medium ${actualHint.cls}`}>
-                {actualHint.text} (hạn {formatDateVN(dueDate)})
-              </p>
-            )}
           </div>
-        )}
+          {actualHint ? (
+            <p className={`mt-1.5 text-xs font-medium ${actualHint.cls}`}>
+              {actualHint.text} (hạn {formatDateVN(dueDate)})
+            </p>
+          ) : (
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Ghi nhận ngày thực tế hoàn tất đầu việc để đối chiếu với hạn chót.
+            </p>
+          )}
+        </div>
         <div>
           <label className={labelCls}>Ghi chú / Điều kiện phụ thuộc</label>
           <textarea rows={3} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />

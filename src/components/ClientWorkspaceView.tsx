@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Flag,
+  LayoutGrid,
   Pencil,
   Plus,
   RefreshCw,
@@ -24,10 +25,10 @@ import {
   formatDateVN,
   formatPeriodLabel,
   formatVND,
+  getActualVsDueLabel,
   getMissingDependencies,
   INVOICE_STATUS_LABELS,
   isTaskOverdue,
-  TASK_STATUS_STYLE,
   TASK_STATUSES,
 } from '../utils/accounting';
 import { PeriodSelector } from './PeriodSelector';
@@ -47,6 +48,7 @@ interface ClientWorkspaceViewProps {
   onDeleteClient: (client: ClientCompany) => void;
   onGenerateTasksForClient: (client: ClientCompany) => void;
   onQuickStatusChange: (task: AccountingTask, status: TaskStatus) => void;
+  onUpdateCompletedDate: (task: AccountingTask, completedAt: string) => void;
   onEditTask: (task: AccountingTask) => void;
   onAddContract: (clientId: string) => void;
   onEditContract: (contract: Contract) => void;
@@ -56,6 +58,71 @@ interface ClientWorkspaceViewProps {
 }
 
 type ClientTab = 'schedule' | 'contracts' | 'invoices' | 'taxes';
+
+const CLIENT_KANBAN_THEME: Record<
+  TaskStatus,
+  {
+    column: string;
+    columnActive: string;
+    header: string;
+    card: string;
+    badge: string;
+    select: string;
+    bar: string;
+    short: string;
+  }
+> = {
+  'Cần làm': {
+    column: 'border-slate-300 bg-slate-100/80',
+    columnActive: 'border-slate-600 bg-slate-200/70 ring-2 ring-slate-400/50',
+    header: 'bg-slate-700 text-white',
+    card: 'border-slate-300/90 hover:border-slate-400',
+    badge: 'bg-slate-100 text-slate-700',
+    select: 'bg-slate-100 border-slate-300 text-slate-800',
+    bar: 'bg-slate-500',
+    short: 'Cần làm',
+  },
+  'Đang thực hiện': {
+    column: 'border-blue-300 bg-blue-50/80',
+    columnActive: 'border-blue-600 bg-blue-100/75 ring-2 ring-blue-400/50',
+    header: 'bg-blue-700 text-white',
+    card: 'border-blue-200 hover:border-blue-400',
+    badge: 'bg-blue-100 text-blue-800',
+    select: 'bg-blue-50 border-blue-300 text-blue-800',
+    bar: 'bg-blue-600',
+    short: 'Đang làm',
+  },
+  'Chờ khách': {
+    column: 'border-amber-300 bg-amber-50/85',
+    columnActive: 'border-amber-600 bg-amber-100/75 ring-2 ring-amber-400/50',
+    header: 'bg-amber-600 text-white',
+    card: 'border-amber-200 hover:border-amber-400',
+    badge: 'bg-amber-100 text-amber-800',
+    select: 'bg-amber-50 border-amber-300 text-amber-900',
+    bar: 'bg-amber-500',
+    short: 'Chờ khách',
+  },
+  'Hoàn thành': {
+    column: 'border-emerald-300 bg-emerald-50/80',
+    columnActive: 'border-emerald-600 bg-emerald-100/75 ring-2 ring-emerald-400/50',
+    header: 'bg-emerald-700 text-white',
+    card: 'border-emerald-200 hover:border-emerald-400',
+    badge: 'bg-emerald-100 text-emerald-800',
+    select: 'bg-emerald-50 border-emerald-300 text-emerald-800',
+    bar: 'bg-emerald-600',
+    short: 'Xong',
+  },
+  'Không áp dụng': {
+    column: 'border-zinc-300 bg-zinc-100/70',
+    columnActive: 'border-zinc-500 bg-zinc-200/70 ring-2 ring-zinc-400/50',
+    header: 'bg-zinc-500 text-white',
+    card: 'border-zinc-200 hover:border-zinc-300 opacity-75',
+    badge: 'bg-zinc-100 text-zinc-600',
+    select: 'bg-zinc-100 border-zinc-200 text-zinc-500',
+    bar: 'bg-zinc-400',
+    short: 'K.ÁD',
+  },
+};
 
 export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
   client,
@@ -72,6 +139,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
   onDeleteClient,
   onGenerateTasksForClient,
   onQuickStatusChange,
+  onUpdateCompletedDate,
   onEditTask,
   onAddContract,
   onEditContract,
@@ -80,6 +148,8 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
   onAddOrEditTax,
 }) => {
   const [tab, setTab] = useState<ClientTab>('schedule');
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const canEdit = userRole === 'admin' || (userRole === 'member' && client.status !== 'closed');
   const isAdmin = userRole === 'admin';
   const isMember = userRole === 'member';
@@ -218,9 +288,10 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
         </div>
       </div>
 
-      {/* TAB 1: WORKFLOW SCHEDULE */}
+      {/* TAB 1: WORKFLOW SCHEDULE + KANBAN */}
       {effectiveTab === 'schedule' && (
-        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="space-y-5">
+          <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 px-5 py-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
@@ -256,6 +327,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                     <th className="py-2.5 pl-5 pr-3">Đầu việc</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">Chu kỳ</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">Hạn chót</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Ngày HT thực tế</th>
                     <th className="py-2.5 px-3">Điều kiện / Lưu ý</th>
                     <th className="py-2.5 pl-3 pr-5 whitespace-nowrap">Trạng thái</th>
                   </tr>
@@ -300,6 +372,62 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                         >
                           {formatDateVN(task.dueDate)}
                         </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {(() => {
+                            const hint = task.completedAt
+                              ? getActualVsDueLabel(task.completedAt, task.dueDate, true)
+                              : null;
+                            const isLate = Boolean(
+                              task.completedAt && task.dueDate && task.completedAt > task.dueDate
+                            );
+                            if (canEdit) {
+                              return (
+                                <div className="flex flex-col gap-0.5">
+                                  <input
+                                    type="date"
+                                    value={task.completedAt || ''}
+                                    aria-label={`Ngày hoàn thành thực tế: ${task.title}`}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (val && !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+                                      onUpdateCompletedDate(task, val);
+                                    }}
+                                    className={`h-8 w-[134px] rounded-md border bg-white px-2 font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                                      isLate
+                                        ? 'border-red-200 text-red-700'
+                                        : task.completedAt
+                                        ? 'border-emerald-200 text-emerald-800'
+                                        : 'border-slate-200 text-slate-600'
+                                    }`}
+                                  />
+                                  {hint && (
+                                    <span className={`text-[10px] font-medium ${hint.cls}`}>
+                                      {hint.text}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            }
+                            return task.completedAt ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span
+                                  className={`font-mono text-xs tabular-nums ${
+                                    isLate ? 'font-semibold text-red-600' : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {formatDateVN(task.completedAt)}
+                                </span>
+                                {hint && (
+                                  <span className={`text-[10px] font-medium ${hint.cls}`}>
+                                    {hint.text}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            );
+                          })()}
+                        </td>
                         <td className="py-3.5 px-3 text-xs text-slate-600 max-w-xs">
                           {task.notes || '—'}
                         </td>
@@ -310,29 +438,20 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
                               onChange={(e) =>
                                 onQuickStatusChange(task, e.target.value as TaskStatus)
                               }
-                              className={`h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                              className={`h-8 rounded-md border px-2 text-xs font-semibold focus:border-blue-600 focus:outline-none cursor-pointer ${CLIENT_KANBAN_THEME[task.status].select}`}
                             >
                               {TASK_STATUSES.map((st) => (
-                                <option key={st} value={st} className="text-slate-900">
+                                <option key={st} value={st} className="bg-white text-slate-900">
                                   {st}
                                 </option>
                               ))}
                             </select>
                           ) : (
-                            <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-1 text-xs font-semibold ${CLIENT_KANBAN_THEME[task.status].select}`}
+                            >
                               {task.status}
                             </span>
-                          )}
-                          {task.status === 'Hoàn thành' && task.completedAt && (
-                            <div
-                              className={`mt-1 font-mono text-[11px] tabular-nums ${
-                                task.dueDate && task.completedAt > task.dueDate
-                                  ? 'text-red-600 font-medium'
-                                  : 'text-emerald-700'
-                              }`}
-                            >
-                              Thực tế: {formatDateVN(task.completedAt)}
-                            </div>
                           )}
                         </td>
                       </tr>
@@ -359,6 +478,219 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
             </button>
           </div>
         </section>
+
+        {/* KANBAN BOARD FOR THIS CLIENT */}
+        {clientPeriodTasks.length > 0 && (
+          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="inline-flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <LayoutGrid className="h-4 w-4 text-blue-700" />
+                  Bảng Kanban công việc — {formatPeriodLabel(periodKey)}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Kéo thả thẻ sang cột mới để đổi trạng thái · Bấm tiêu đề để mở chi tiết
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                {TASK_STATUSES.map((st) => {
+                  const count = clientPeriodTasks.filter((t) => t.status === st).length;
+                  return (
+                    <span key={st} className="inline-flex items-center gap-1.5 text-slate-600">
+                      <span className={`h-2.5 w-2.5 rounded-sm ${CLIENT_KANBAN_THEME[st].bar}`} />
+                      <span>{CLIENT_KANBAN_THEME[st].short}:</span>
+                      <strong className="font-mono text-slate-900 tabular-nums">{count}</strong>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Segmented Progress Bar */}
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+              {TASK_STATUSES.map((st) => {
+                const count = clientPeriodTasks.filter((t) => t.status === st).length;
+                if (count === 0) return null;
+                const widthPct = (count / clientPeriodTasks.length) * 100;
+                return (
+                  <div
+                    key={st}
+                    style={{ width: `${widthPct}%` }}
+                    title={`${st}: ${count} việc`}
+                    className={`${CLIENT_KANBAN_THEME[st].bar} transition-all`}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-5 items-start">
+              {TASK_STATUSES.map((colStatus) => {
+                const theme = CLIENT_KANBAN_THEME[colStatus];
+                const colTasks = clientPeriodTasks.filter((t) => t.status === colStatus);
+                const isOver = dragOverCol === colStatus;
+                return (
+                  <div
+                    key={colStatus}
+                    onDragOver={(e) => {
+                      if (!canEdit) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverCol !== colStatus) setDragOverCol(colStatus);
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setDragOverCol((prev) => (prev === colStatus ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOverCol(null);
+                      if (!canEdit) return;
+                      const droppedId = e.dataTransfer.getData('text/plain') || dragTaskId;
+                      setDragTaskId(null);
+                      if (!droppedId) return;
+                      const task = clientPeriodTasks.find((t) => t.id === droppedId);
+                      if (task && task.status !== colStatus) {
+                        onQuickStatusChange(task, colStatus);
+                      }
+                    }}
+                    className={`rounded-xl border overflow-hidden min-h-[220px] transition-all ${
+                      isOver ? theme.columnActive : theme.column
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center justify-between px-3 py-2.5 ${theme.header}`}
+                    >
+                      <span className="text-xs font-semibold tracking-tight">{colStatus}</span>
+                      <span className="rounded bg-white/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                        {colTasks.length}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 space-y-2.5">
+                      {colTasks.map((task) => {
+                        const overdue = isTaskOverdue(task);
+                        const missing = getMissingDependencies(task, clientPeriodTasks);
+                        const isDragging = dragTaskId === task.id;
+                        const completedLate = Boolean(
+                          task.completedAt && task.dueDate && task.completedAt > task.dueDate
+                        );
+                        return (
+                          <div
+                            key={task.id}
+                            draggable={canEdit}
+                            onDragStart={(e) => {
+                              if (!canEdit) return;
+                              e.dataTransfer.setData('text/plain', task.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                              setDragTaskId(task.id);
+                            }}
+                            onDragEnd={() => {
+                              setDragTaskId(null);
+                              setDragOverCol(null);
+                            }}
+                            className={`rounded-lg border bg-white p-3 space-y-2 transition-all select-none ${
+                              isDragging
+                                ? 'border-blue-500 opacity-50 shadow-sm'
+                                : overdue
+                                ? 'border-red-400 ring-1 ring-red-200'
+                                : theme.card
+                            } ${canEdit ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onEditTask(task)}
+                              className="text-left w-full cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${theme.badge}`}
+                                >
+                                  Bước {task.stepOrder}
+                                </span>
+                                {overdue && (
+                                  <span className="text-[10px] font-semibold text-red-700">
+                                    Trễ hạn
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs font-semibold text-slate-900 leading-snug hover:text-blue-700">
+                                {task.title}
+                              </p>
+                            </button>
+
+                            {(task.status === 'Chờ khách' || task.waitingCustomer) && (
+                              <p className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                                <Flag className="h-3 w-3 shrink-0" />
+                                Chờ khách gửi chứng từ
+                              </p>
+                            )}
+
+                            {missing.length > 0 && (
+                              <p className="text-[11px] text-amber-700">
+                                Chờ bước {missing.join(' + ')}
+                              </p>
+                            )}
+
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                              <div className="flex flex-col leading-tight min-w-0">
+                                <span
+                                  className={`font-mono text-[11px] tabular-nums ${
+                                    overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+                                  }`}
+                                >
+                                  Hạn: {formatDateVN(task.dueDate).slice(0, 5)}
+                                </span>
+                                {task.completedAt && (
+                                  <span
+                                    className={`font-mono text-[10px] font-semibold tabular-nums ${
+                                      completedLate ? 'text-red-600' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    HT: {formatDateVN(task.completedAt).slice(0, 5)}
+                                  </span>
+                                )}
+                              </div>
+
+                              {canEdit && (
+                                <select
+                                  value={task.status}
+                                  draggable={false}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onDragStart={(e) => e.preventDefault()}
+                                  onChange={(e) =>
+                                    onQuickStatusChange(task, e.target.value as TaskStatus)
+                                  }
+                                  className={`h-6 rounded border px-1.5 text-[11px] font-semibold focus:outline-none cursor-pointer ${theme.select}`}
+                                >
+                                  {TASK_STATUSES.map((st) => (
+                                    <option key={st} value={st} className="bg-white text-slate-900">
+                                      {CLIENT_KANBAN_THEME[st].short}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {colTasks.length === 0 && (
+                        <p
+                          className={`py-8 text-center text-xs ${
+                            isOver ? 'font-semibold text-slate-800' : 'text-slate-400'
+                          }`}
+                        >
+                          {isOver ? 'Thả thẻ vào đây' : 'Trống'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        </div>
       )}
 
       {/* TAB 2: CONTRACTS */}
