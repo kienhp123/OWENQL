@@ -74,12 +74,39 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userActive() && userRole() == 'admin');
     }
 
+    function isMember() {
+      return isVerified() && hasUserDoc() && userActive() && userRole() == 'member';
+    }
+
+    function isViewer() {
+      return isVerified() && hasUserDoc() && userActive() && userRole() == 'viewer';
+    }
+
     function isMemberOrAdmin() {
-      return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userActive() && (userRole() == 'admin' || userRole() == 'member'));
+      return isAdmin() || isMember();
     }
 
     function isActiveUser() {
       return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userActive());
+    }
+
+    function isAdminOrViewer() {
+      return isAdmin() || isViewer();
+    }
+
+    function isAssignedMember(memberId) {
+      return memberId is string
+        && memberId.size() >= 1
+        && memberId.size() <= 128
+        && exists(/databases/$(database)/documents/members/$(memberId))
+        && get(/databases/$(database)/documents/members/$(memberId)).data.email == request.auth.token.email.lower();
+    }
+
+    function isAssignedToClient(clientId) {
+      return clientId is string
+        && isValidId(clientId)
+        && exists(/databases/$(database)/documents/clients/$(clientId))
+        && isAssignedMember(get(/databases/$(database)/documents/clients/$(clientId)).data.assigneeId);
     }
 
     function isOwner(userId) {
@@ -347,11 +374,15 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // /members/{memberId}
+    // /members/{memberId} (Members can only read their own linked record)
     // -------------------------------------------------------------------------
     match /members/{memberId} {
-      allow get: if isValidId(memberId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.name >= '';
+      allow get: if isValidId(memberId) && (
+        isAdminOrViewer()
+        || (isMember() && resource.data.email == request.auth.token.email.lower())
+      );
+      allow list: if (isAdminOrViewer() && resource.data.name >= '')
+        || (isMember() && resource.data.email == request.auth.token.email.lower());
 
       allow create: if isAdmin()
         && isValidId(memberId)
@@ -374,13 +405,17 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // /clients/{clientId}
+    // /clients/{clientId} (Members only see and edit assigned active clients)
     // -------------------------------------------------------------------------
     match /clients/{clientId} {
-      allow get: if isValidId(clientId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['active', 'paused', 'closed'];
+      allow get: if isValidId(clientId) && (
+        isAdminOrViewer()
+        || (isMember() && isAssignedMember(resource.data.assigneeId))
+      );
+      allow list: if (isAdminOrViewer() && resource.data.status in ['active', 'paused', 'closed'])
+        || (isMember() && isAssignedMember(resource.data.assigneeId));
 
-      allow create: if isMemberOrAdmin()
+      allow create: if isAdmin()
         && isValidId(clientId)
         && incoming().keys().hasAll(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
@@ -389,28 +424,33 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isMemberOrAdmin()
-        && isValidId(clientId)
+      allow update: if isValidId(clientId)
         && isValidClient(incoming())
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'updatedAt']))
-          || (existing().status != 'closed' && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'assigneeId', 'status', 'notes', 'updatedAt']))
+          || (
+            isMember()
+            && existing().status != 'closed'
+            && isAssignedMember(existing().assigneeId)
+            && incoming().assigneeId == existing().assigneeId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'taxCode', 'taxCycle', 'contactName', 'contactPhone', 'contactEmail', 'address', 'industry', 'status', 'notes', 'updatedAt'])
+          )
         );
 
       allow delete: if isAdmin() && isValidId(clientId);
     }
 
     // -------------------------------------------------------------------------
-    // /contracts/{contractId}
+    // /contracts/{contractId} (Hidden from member/accountant role)
     // -------------------------------------------------------------------------
     match /contracts/{contractId} {
-      allow get: if isValidId(contractId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['draft', 'active', 'expiring', 'expired'];
+      allow get: if isValidId(contractId) && isAdminOrViewer();
+      allow list: if isAdminOrViewer() && resource.data.status in ['draft', 'active', 'expiring', 'expired'];
 
-      allow create: if isMemberOrAdmin()
+      allow create: if isAdmin()
         && isValidId(contractId)
         && incoming().keys().hasAll(['clientId', 'contractNo', 'title', 'signedDate', 'startDate', 'endDate', 'serviceFee', 'billingCycle', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['clientId', 'contractNo', 'title', 'signedDate', 'startDate', 'endDate', 'serviceFee', 'billingCycle', 'status', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
@@ -420,7 +460,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
 
-      allow update: if isMemberOrAdmin()
+      allow update: if isAdmin()
         && isValidId(contractId)
         && isValidContract(incoming())
         && incoming().clientId == existing().clientId
@@ -433,13 +473,13 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // /invoices/{invoiceId} (paid state locked for non-admins)
+    // /invoices/{invoiceId} (Hidden from member/accountant role)
     // -------------------------------------------------------------------------
     match /invoices/{invoiceId} {
-      allow get: if isValidId(invoiceId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['draft', 'issued', 'paid', 'overdue'];
+      allow get: if isValidId(invoiceId) && isAdminOrViewer();
+      allow list: if isAdminOrViewer() && resource.data.status in ['draft', 'issued', 'paid', 'overdue'];
 
-      allow create: if isMemberOrAdmin()
+      allow create: if isAdmin()
         && isValidId(invoiceId)
         && incoming().keys().hasAll(['clientId', 'contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['clientId', 'contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
@@ -449,40 +489,41 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
 
-      allow update: if isMemberOrAdmin()
+      allow update: if isAdmin()
         && isValidId(invoiceId)
         && isValidInvoice(incoming())
         && incoming().clientId == existing().clientId
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'updatedAt']))
-          || (existing().status != 'paid' && incoming().diff(existing()).affectedKeys().hasOnly(['contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'updatedAt']))
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly(['contractId', 'invoiceNo', 'periodKey', 'issueDate', 'dueDate', 'amount', 'vatRate', 'totalAmount', 'status', 'paidDate', 'notes', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(invoiceId);
     }
 
     // -------------------------------------------------------------------------
-    // /tasks/{taskId}
+    // /tasks/{taskId} (Members only access tasks of assigned clients or themselves)
     // -------------------------------------------------------------------------
     match /tasks/{taskId} {
-      allow get: if isValidId(taskId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['Cần làm', 'Đang thực hiện', 'Chờ khách', 'Hoàn thành', 'Không áp dụng'];
+      allow get: if isValidId(taskId) && (
+        isAdminOrViewer()
+        || (isMember() && (isAssignedMember(resource.data.assigneeId) || isAssignedToClient(resource.data.clientId)))
+      );
+      allow list: if (isAdminOrViewer() && resource.data.status in ['Cần làm', 'Đang thực hiện', 'Chờ khách', 'Hoàn thành', 'Không áp dụng'])
+        || (isMember() && isAssignedMember(resource.data.assigneeId))
+        || (isMember() && isAssignedToClient(resource.data.clientId));
 
-      allow create: if isMemberOrAdmin()
-        && isValidId(taskId)
+      allow create: if isValidId(taskId)
         && incoming().keys().hasAll(['clientId', 'periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'assigneeId', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['clientId', 'periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'assigneeId', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && isValidTask(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && (isAdmin() || (isMember() && isAssignedToClient(incoming().clientId)));
 
-      allow update: if isMemberOrAdmin()
-        && isValidId(taskId)
+      allow update: if isValidId(taskId)
         && isValidTask(incoming())
         && incoming().clientId == existing().clientId
         && incoming().createdBy == existing().createdBy
@@ -490,7 +531,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'assigneeId', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'updatedAt']))
-          || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'waitingCustomer', 'priority', 'dueDate', 'assigneeId', 'notes', 'completedAt', 'updatedAt']))
+          || (
+            isMember()
+            && (isAssignedMember(existing().assigneeId) || isAssignedToClient(existing().clientId))
+            && incoming().assigneeId == existing().assigneeId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'waitingCustomer', 'priority', 'dueDate', 'notes', 'completedAt', 'updatedAt'])
+          )
         );
 
       allow delete: if isAdmin() && isValidId(taskId);
@@ -524,44 +570,51 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // /taxRecords/{recordId}
+    // /taxRecords/{recordId} (Members only access tax records of assigned clients)
     // -------------------------------------------------------------------------
     match /taxRecords/{recordId} {
-      allow get: if isValidId(recordId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.periodType in ['month', 'quarter'];
+      allow get: if isValidId(recordId) && (
+        isAdminOrViewer()
+        || (isMember() && isAssignedToClient(resource.data.clientId))
+      );
+      allow list: if (isAdminOrViewer() && resource.data.periodType in ['month', 'quarter'])
+        || (isMember() && isAssignedToClient(resource.data.clientId));
 
-      allow create: if isMemberOrAdmin()
-        && isValidId(recordId)
+      allow create: if isValidId(recordId)
         && incoming().keys().hasAll(['clientId', 'periodKey', 'periodType', 'vatEstimated', 'vatPaid', 'vatPaidDate', 'pitEstimated', 'pitPaid', 'pitPaidDate', 'citEstimated', 'citPaid', 'citPaidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['clientId', 'periodKey', 'periodType', 'vatEstimated', 'vatPaid', 'vatPaidDate', 'pitEstimated', 'pitPaid', 'pitPaidDate', 'citEstimated', 'citPaid', 'citPaidDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
         && isValidTaxRecord(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && (isAdmin() || (isMember() && isAssignedToClient(incoming().clientId)));
 
-      allow update: if isMemberOrAdmin()
-        && isValidId(recordId)
+      allow update: if isValidId(recordId)
         && isValidTaxRecord(incoming())
         && incoming().clientId == existing().clientId
         && incoming().periodKey == existing().periodKey
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (isAdmin() || (isMember() && isAssignedToClient(existing().clientId)))
         && incoming().diff(existing()).affectedKeys().hasOnly(['periodType', 'vatEstimated', 'vatPaid', 'vatPaidDate', 'pitEstimated', 'pitPaid', 'pitPaidDate', 'citEstimated', 'citPaid', 'citPaidDate', 'notes', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(recordId);
     }
 
     // -------------------------------------------------------------------------
-    // /weeklyPlans/{planId}
+    // /weeklyPlans/{planId} (Members only access their own personal plans)
     // -------------------------------------------------------------------------
     match /weeklyPlans/{planId} {
-      allow get: if isValidId(planId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.scope in ['general', 'member'];
+      allow get: if isValidId(planId) && (
+        isAdminOrViewer()
+        || (isMember() && resource.data.scope == 'member' && resource.data.ownerEmail == request.auth.token.email.lower())
+      );
+      allow list: if (isAdminOrViewer() && resource.data.scope in ['general', 'member'])
+        || (isMember() && resource.data.scope == 'member' && resource.data.ownerEmail == request.auth.token.email.lower());
 
-      allow create: if isMemberOrAdmin()
-        && isValidId(planId)
+      allow create: if isValidId(planId)
         && incoming().keys().hasAll(['scope', 'weekKey', 'memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['scope', 'weekKey', 'memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'])
         && isValidWeeklyPlan(incoming())
@@ -570,12 +623,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || (incoming().scope == 'member' && incoming().ownerEmail == request.auth.token.email)
-          || incoming().scope == 'general'
+          || (isMember() && incoming().scope == 'member' && incoming().ownerEmail == request.auth.token.email.lower())
         );
 
-      allow update: if isMemberOrAdmin()
-        && isValidId(planId)
+      allow update: if isValidId(planId)
         && isValidWeeklyPlan(incoming())
         && incoming().scope == existing().scope
         && incoming().weekKey == existing().weekKey
@@ -584,8 +635,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
-          || (existing().scope == 'member' && existing().ownerEmail == request.auth.token.email && incoming().ownerEmail == existing().ownerEmail && incoming().diff(existing()).affectedKeys().hasOnly(['focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
-          || (existing().scope == 'general' && incoming().diff(existing()).affectedKeys().hasOnly(['focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
+          || (isMember() && existing().scope == 'member' && existing().ownerEmail == request.auth.token.email.lower() && incoming().ownerEmail == existing().ownerEmail && incoming().diff(existing()).affectedKeys().hasOnly(['focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']))
         );
 
       allow delete: if isAdmin() && isValidId(planId);

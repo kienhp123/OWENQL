@@ -582,6 +582,324 @@ export function subscribeWeeklyPlans(onData: (rows: WeeklyPlan[]) => void) {
 }
 
 // ---------------------------------------------------------------------------
+// Scoped Subscriptions for Member (Kế toán viên) Role
+// ---------------------------------------------------------------------------
+function mapMemberDoc(id: string, x: Record<string, unknown>): Member {
+  return {
+    id,
+    name: String(x.name || ''),
+    position: String(x.position || ''),
+    email: String(x.email || ''),
+    phone: String(x.phone || ''),
+    color: String(x.color || '#1d4ed8'),
+    createdBy: String(x.createdBy || ''),
+    createdAt: tsToIso(x.createdAt),
+    updatedAt: tsToIso(x.updatedAt),
+  };
+}
+
+function mapClientDoc(id: string, x: Record<string, unknown>): ClientCompany {
+  return {
+    id,
+    code: String(x.code || ''),
+    name: String(x.name || ''),
+    taxCode: String(x.taxCode || ''),
+    taxCycle: x.taxCycle === 'monthly' ? 'monthly' : 'quarterly',
+    contactName: String(x.contactName || ''),
+    contactPhone: String(x.contactPhone || ''),
+    contactEmail: String(x.contactEmail || ''),
+    address: String(x.address || ''),
+    industry: String(x.industry || ''),
+    assigneeId: String(x.assigneeId || ''),
+    status: (x.status as ClientCompany['status']) || 'active',
+    notes: String(x.notes || ''),
+    createdBy: String(x.createdBy || ''),
+    createdByName: String(x.createdByName || ''),
+    createdAt: tsToIso(x.createdAt),
+    updatedAt: tsToIso(x.updatedAt),
+  };
+}
+
+function mapTaskDoc(id: string, x: Record<string, unknown>): AccountingTask {
+  return {
+    id,
+    clientId: String(x.clientId || ''),
+    periodKey: String(x.periodKey || ''),
+    stepOrder: Number(x.stepOrder) || 1,
+    taskCode: String(x.taskCode || ''),
+    title: String(x.title || ''),
+    cycleLabel: String(x.cycleLabel || ''),
+    dueDate: String(x.dueDate || ''),
+    assigneeId: String(x.assigneeId || ''),
+    priority: (x.priority as AccountingTask['priority']) || 'Trung bình',
+    status: (x.status as TaskStatus) || 'Cần làm',
+    waitingCustomer: Boolean(x.waitingCustomer),
+    dependsOnSteps: Array.isArray(x.dependsOnSteps) ? x.dependsOnSteps.map(Number) : [],
+    notes: String(x.notes || ''),
+    completedAt: String(x.completedAt || ''),
+    createdBy: String(x.createdBy || ''),
+    createdByName: String(x.createdByName || ''),
+    createdAt: tsToIso(x.createdAt),
+    updatedAt: tsToIso(x.updatedAt),
+  };
+}
+
+function mapTaxDoc(id: string, x: Record<string, unknown>): TaxRecord {
+  return {
+    id,
+    clientId: String(x.clientId || ''),
+    periodKey: String(x.periodKey || ''),
+    periodType: x.periodType === 'quarter' ? 'quarter' : 'month',
+    vatEstimated: Number(x.vatEstimated) || 0,
+    vatPaid: Number(x.vatPaid) || 0,
+    vatPaidDate: String(x.vatPaidDate || ''),
+    pitEstimated: Number(x.pitEstimated) || 0,
+    pitPaid: Number(x.pitPaid) || 0,
+    pitPaidDate: String(x.pitPaidDate || ''),
+    citEstimated: Number(x.citEstimated) || 0,
+    citPaid: Number(x.citPaid) || 0,
+    citPaidDate: String(x.citPaidDate || ''),
+    notes: String(x.notes || ''),
+    createdBy: String(x.createdBy || ''),
+    createdByName: String(x.createdByName || ''),
+    createdAt: tsToIso(x.createdAt),
+    updatedAt: tsToIso(x.updatedAt),
+  };
+}
+
+export function subscribeMyMember(
+  email: string,
+  onData: (rows: Member[]) => void,
+  onError?: (err: Error) => void
+) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'members'),
+    where('email', '==', cleanEmail),
+    limit(5)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => mapMemberDoc(d.id, d.data())));
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'members');
+    }
+  );
+}
+
+export function subscribeAssignedClients(
+  memberId: string,
+  onData: (rows: ClientCompany[]) => void,
+  onError?: (err: Error) => void
+) {
+  if (!memberId) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'clients'),
+    where('assigneeId', '==', memberId),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs
+          .map((d) => mapClientDoc(d.id, d.data()))
+          .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+      );
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'clients');
+    }
+  );
+}
+
+export function subscribeTasksForClientIds(
+  clientIds: string[],
+  myMemberId: string,
+  onData: (rows: AccountingTask[]) => void,
+  onError?: (err: Error) => void
+) {
+  const uniqueIds = Array.from(new Set(clientIds.filter(Boolean)));
+  if (uniqueIds.length === 0 && !myMemberId) {
+    onData([]);
+    return () => {};
+  }
+
+  const buckets = new Map<string, Map<string, AccountingTask>>();
+  const emitMerged = () => {
+    const merged = new Map<string, AccountingTask>();
+    buckets.forEach((bucket) => {
+      bucket.forEach((task, id) => merged.set(id, task));
+    });
+    onData(Array.from(merged.values()).sort((a, b) => a.stepOrder - b.stepOrder));
+  };
+
+  const unsubs: Array<() => void> = [];
+
+  for (const cid of uniqueIds) {
+    const key = `c_${cid}`;
+    buckets.set(key, new Map());
+    const q = query(
+      collection(db, 'tasks'),
+      where('clientId', '==', cid),
+      limit(200)
+    );
+    unsubs.push(
+      onSnapshot(
+        q,
+        (snap) => {
+          const next = new Map<string, AccountingTask>();
+          snap.docs.forEach((d) => next.set(d.id, mapTaskDoc(d.id, d.data())));
+          buckets.set(key, next);
+          emitMerged();
+        },
+        (error) => {
+          if (onError) onError(error);
+          else handleFirestoreError(error, OperationType.LIST, 'tasks');
+        }
+      )
+    );
+  }
+
+  if (myMemberId) {
+    const key = `m_${myMemberId}`;
+    buckets.set(key, new Map());
+    const q = query(
+      collection(db, 'tasks'),
+      where('assigneeId', '==', myMemberId),
+      limit(400)
+    );
+    unsubs.push(
+      onSnapshot(
+        q,
+        (snap) => {
+          const next = new Map<string, AccountingTask>();
+          snap.docs.forEach((d) => next.set(d.id, mapTaskDoc(d.id, d.data())));
+          buckets.set(key, next);
+          emitMerged();
+        },
+        (error) => {
+          if (onError) onError(error);
+          else handleFirestoreError(error, OperationType.LIST, 'tasks');
+        }
+      )
+    );
+  }
+
+  return () => unsubs.forEach((fn) => fn());
+}
+
+export function subscribeTaxRecordsForClientIds(
+  clientIds: string[],
+  onData: (rows: TaxRecord[]) => void,
+  onError?: (err: Error) => void
+) {
+  const uniqueIds = Array.from(new Set(clientIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    onData([]);
+    return () => {};
+  }
+
+  const buckets = new Map<string, Map<string, TaxRecord>>();
+  const emitMerged = () => {
+    const merged = new Map<string, TaxRecord>();
+    buckets.forEach((bucket) => {
+      bucket.forEach((rec, id) => merged.set(id, rec));
+    });
+    onData(
+      Array.from(merged.values()).sort((a, b) =>
+        (b.periodKey || '').localeCompare(a.periodKey || '')
+      )
+    );
+  };
+
+  const unsubs: Array<() => void> = [];
+  for (const cid of uniqueIds) {
+    const key = `c_${cid}`;
+    buckets.set(key, new Map());
+    const q = query(
+      collection(db, 'taxRecords'),
+      where('clientId', '==', cid),
+      limit(100)
+    );
+    unsubs.push(
+      onSnapshot(
+        q,
+        (snap) => {
+          const next = new Map<string, TaxRecord>();
+          snap.docs.forEach((d) => next.set(d.id, mapTaxDoc(d.id, d.data())));
+          buckets.set(key, next);
+          emitMerged();
+        },
+        (error) => {
+          if (onError) onError(error);
+          else handleFirestoreError(error, OperationType.LIST, 'taxRecords');
+        }
+      )
+    );
+  }
+
+  return () => unsubs.forEach((fn) => fn());
+}
+
+export function subscribeOwnWeeklyPlans(
+  email: string,
+  onData: (rows: WeeklyPlan[]) => void,
+  onError?: (err: Error) => void
+) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'weeklyPlans'),
+    where('scope', '==', 'member'),
+    where('ownerEmail', '==', cleanEmail),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            scope: 'member',
+            weekKey: x.weekKey || '',
+            memberId: x.memberId || '',
+            ownerEmail: x.ownerEmail || '',
+            focus: x.focus || '',
+            goals: x.goals || '',
+            blockers: x.blockers || '',
+            updatedBy: x.updatedBy || '',
+            updatedByName: x.updatedByName || '',
+            createdAt: tsToIso(x.createdAt),
+            updatedAt: tsToIso(x.updatedAt),
+          } as WeeklyPlan;
+        })
+      );
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'weeklyPlans');
+    }
+  );
+}
+
+// ---------------------------------------------------------------------------
 // CRUD Operations
 // ---------------------------------------------------------------------------
 export async function saveMember(
@@ -626,12 +944,13 @@ export async function removeMember(id: string) {
 export async function saveClient(
   actor: AuthUser,
   payload: Omit<ClientCompany, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>,
-  id?: string
+  id?: string,
+  isAdmin = true
 ) {
   const docId = id || makeSafeDocId('cty', payload.code || payload.taxCode);
   const path = `clients/${docId}`;
   try {
-    const clean = {
+    const clean: Record<string, unknown> = {
       code: clampStr(payload.code, 30),
       name: clampStr(payload.name, 200),
       taxCode: clampStr(payload.taxCode, 30),
@@ -641,10 +960,12 @@ export async function saveClient(
       contactEmail: clampStr(payload.contactEmail, 160),
       address: clampStr(payload.address, 300),
       industry: clampStr(payload.industry, 120),
-      assigneeId: clampStr(payload.assigneeId, 128),
       status: payload.status,
       notes: clampStr(payload.notes, 2000),
     };
+    if (isAdmin || !id) {
+      clean.assigneeId = clampStr(payload.assigneeId, 128);
+    }
     if (id) {
       await updateDoc(doc(db, 'clients', id), { ...clean, updatedAt: serverTimestamp() });
     } else {
@@ -786,12 +1107,12 @@ export async function saveTask(
         waitingCustomer,
         priority: payload.priority,
         dueDate: clampStr(payload.dueDate, 20),
-        assigneeId: clampStr(payload.assigneeId, 128),
         notes: clampStr(payload.notes, 2000),
         completedAt,
         updatedAt: serverTimestamp(),
       };
       if (isAdmin) {
+        updatePayload.assigneeId = clampStr(payload.assigneeId, 128);
         updatePayload.periodKey = payload.periodKey;
         updatePayload.stepOrder = clampNum(payload.stepOrder, 1, 50);
         updatePayload.taskCode = clampStr(payload.taskCode, 40);

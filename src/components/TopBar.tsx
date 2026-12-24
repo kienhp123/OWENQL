@@ -59,9 +59,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const unreadCount = notifications.filter((n) => n.unread).length;
 
+  const isMember = userRole === 'member';
   const canCreate =
     userRole === 'admin' ||
-    (userRole === 'member' &&
+    (isMember &&
+      !(activeSection === 'clients' && !selectedClient) &&
+      activeSection !== 'billing' &&
       activeSection !== 'team' &&
       activeSection !== 'accounts' &&
       activeSection !== 'catalog');
@@ -101,7 +104,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <nav aria-label="Đường dẫn" className="flex min-w-0 items-center gap-1.5 text-sm">
           <button
             type="button"
-            onClick={() => onNavigate('overview', null)}
+            onClick={() => onNavigate(isMember ? 'personal-plan' : 'overview', null)}
             className="text-slate-500 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Sổ Kế Toán

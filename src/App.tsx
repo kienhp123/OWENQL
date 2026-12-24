@@ -41,18 +41,31 @@ import {
   seedAccountingDemoData,
   seedDefaultTaskTemplates,
   subscribeAccountInvites,
+  subscribeAssignedClients,
   subscribeClients,
   subscribeContracts,
   subscribeInvoices,
   subscribeMembers,
+  subscribeMyMember,
+  subscribeOwnWeeklyPlans,
   subscribeTasks,
+  subscribeTasksForClientIds,
   subscribeTaskTemplates,
   subscribeTaxRecords,
+  subscribeTaxRecordsForClientIds,
   subscribeUsers,
   subscribeWeeklyPlans,
   updateUserAccess,
   quickUpdateTaskStatus,
 } from './services/firestoreService';
+
+const MEMBER_FORBIDDEN_SECTIONS = new Set<NavSection>([
+  'overview',
+  'general-plan',
+  'billing',
+  'team',
+  'accounts',
+]);
 import { getCurrentISOWeek, getCurrentPeriodKey } from './utils/accounting';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
@@ -106,6 +119,7 @@ function AppShell() {
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
   const [seeding, setSeeding] = useState(false);
 
+  const [myMemberLoaded, setMyMemberLoaded] = useState(false);
   const [clientsLoaded, setClientsLoaded] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
@@ -146,6 +160,11 @@ function AppShell() {
         } else {
           setCurrentUser(account);
           setAuthError(null);
+          if (account.role === 'member') {
+            setActiveSection((prev) =>
+              MEMBER_FORBIDDEN_SECTIONS.has(prev) ? 'personal-plan' : prev
+            );
+          }
           fetchNotifLastSeen(fbUser.uid).then((ts) => setLastSeenAt(ts));
         }
       } catch (err) {
@@ -157,15 +176,93 @@ function AppShell() {
     return unsub;
   }, []);
 
-  // Firestore live subscriptions gated on auth
+  const isMemberRole = currentUser?.role === 'member';
+  const myMemberId = useMemo(() => {
+    if (!currentUser) return '';
+    const email = currentUser.email.toLowerCase();
+    return members.find((m) => m.email.toLowerCase() === email)?.id || '';
+  }, [members, currentUser]);
+
+  const assignedClientIdsKey = useMemo(() => {
+    if (!isMemberRole) return '';
+    return clients
+      .map((c) => c.id)
+      .sort()
+      .join(',');
+  }, [isMemberRole, clients]);
+
+  // Keep member users strictly inside permitted sections
+  useEffect(() => {
+    if (isMemberRole && MEMBER_FORBIDDEN_SECTIONS.has(activeSection)) {
+      setActiveSection('personal-plan');
+      setSelectedClientId(null);
+    }
+  }, [isMemberRole, activeSection]);
+
+  // Clear selected client if it is no longer in the visible client list
+  useEffect(() => {
+    if (isMemberRole && selectedClientId && clientsLoaded) {
+      if (!clients.some((c) => c.id === selectedClientId)) {
+        setSelectedClientId(null);
+      }
+    }
+  }, [isMemberRole, selectedClientId, clientsLoaded, clients]);
+
+  // Firestore live subscriptions gated on auth & role
   useEffect(() => {
     if (!authReady || !currentUser) {
+      setMyMemberLoaded(false);
       setClientsLoaded(false);
       setTasksLoaded(false);
       setTemplatesLoaded(false);
+      setMembers([]);
+      setClients([]);
+      setContracts([]);
+      setInvoices([]);
+      setTasks([]);
+      setTemplates([]);
+      setTaxRecords([]);
+      setPlans([]);
+      setUsers([]);
+      setAccountInvites([]);
       autoGenCheckedRef.current.clear();
       return;
     }
+
+    if (currentUser.role === 'member') {
+      setContracts([]);
+      setInvoices([]);
+      setUsers([]);
+      setAccountInvites([]);
+      setMyMemberLoaded(false);
+      setClientsLoaded(false);
+      setTasksLoaded(false);
+
+      const unsubs = [
+        subscribeMyMember(
+          currentUser.email,
+          (rows) => {
+            setMembers(rows);
+            setMyMemberLoaded(true);
+          },
+          (err) => {
+            setMyMemberLoaded(true);
+            showToast(`Lỗi tải hồ sơ nhân sự: ${err.message}`, 'err');
+          }
+        ),
+        subscribeOwnWeeklyPlans(currentUser.email, setPlans, (err) => {
+          showToast(`Lỗi tải kế hoạch cá nhân: ${err.message}`, 'err');
+        }),
+        subscribeTaskTemplates((rows) => {
+          setTemplates(rows);
+          setTemplatesLoaded(true);
+        }),
+      ];
+      return () => unsubs.forEach((fn) => fn());
+    }
+
+    // Admin & Viewer: full workspace subscriptions
+    setMyMemberLoaded(true);
     const unsubs = [
       subscribeMembers(setMembers, (err) => {
         showToast(`Lỗi tải danh sách nhân sự: ${err.message}`, 'err');
@@ -196,7 +293,71 @@ function AppShell() {
       );
     }
     return () => unsubs.forEach((fn) => fn());
-  }, [authReady, currentUser?.uid, currentUser?.role]);
+  }, [authReady, currentUser?.uid, currentUser?.role, currentUser?.email]);
+
+  // Member dependent subscription: assigned clients only
+  useEffect(() => {
+    if (!authReady || !currentUser || currentUser.role !== 'member' || !myMemberLoaded) {
+      return;
+    }
+    if (!myMemberId) {
+      setClients([]);
+      setClientsLoaded(true);
+      return;
+    }
+    setClientsLoaded(false);
+    return subscribeAssignedClients(
+      myMemberId,
+      (rows) => {
+        setClients(rows);
+        setClientsLoaded(true);
+      },
+      (err) => {
+        setClientsLoaded(true);
+        showToast(`Lỗi tải khách hàng phụ trách: ${err.message}`, 'err');
+      }
+    );
+  }, [authReady, currentUser?.uid, currentUser?.role, myMemberLoaded, myMemberId]);
+
+  // Member dependent subscriptions: tasks & tax records for assigned clients only
+  useEffect(() => {
+    if (
+      !authReady ||
+      !currentUser ||
+      currentUser.role !== 'member' ||
+      !myMemberLoaded ||
+      !clientsLoaded
+    ) {
+      return;
+    }
+    const clientIds = assignedClientIdsKey ? assignedClientIdsKey.split(',') : [];
+    const unsubs = [
+      subscribeTasksForClientIds(
+        clientIds,
+        myMemberId,
+        (rows) => {
+          setTasks(rows);
+          setTasksLoaded(true);
+        },
+        (err) => {
+          setTasksLoaded(true);
+          showToast(`Lỗi tải công việc được giao: ${err.message}`, 'err');
+        }
+      ),
+      subscribeTaxRecordsForClientIds(clientIds, setTaxRecords, (err) => {
+        showToast(`Lỗi tải sổ thuế phụ trách: ${err.message}`, 'err');
+      }),
+    ];
+    return () => unsubs.forEach((fn) => fn());
+  }, [
+    authReady,
+    currentUser?.uid,
+    currentUser?.role,
+    myMemberLoaded,
+    clientsLoaded,
+    myMemberId,
+    assignedClientIdsKey,
+  ]);
 
   // Automatically initialize missing standard recurring tasks for the current month
   // when an admin or member opens the app in a new period (no manual click required).
@@ -272,6 +433,11 @@ function AppShell() {
   };
 
   const handleNavigate = (section: NavSection, clientId?: string | null) => {
+    if (currentUser?.role === 'member' && MEMBER_FORBIDDEN_SECTIONS.has(section)) {
+      setActiveSection('personal-plan');
+      setSelectedClientId(null);
+      return;
+    }
     setActiveSection(section);
     setSelectedClientId(clientId ?? null);
   };
@@ -367,15 +533,20 @@ function AppShell() {
   }, [tasks, clients, members, taxRecords, invoices, lastSeenAt]);
 
   const handlePrimaryAction = () => {
+    const isAdminUser = currentUser?.role === 'admin';
     if (activeSection === 'clients' && !selectedClient) {
+      if (!isAdminUser) return;
       setClientModal({ open: true, editing: null });
     } else if (activeSection === 'taxes') {
       setTaxModal({ open: true, editing: null });
     } else if (activeSection === 'billing') {
+      if (!isAdminUser) return;
       setInvoiceModal({ open: true, editing: null });
     } else if (activeSection === 'team') {
+      if (!isAdminUser) return;
       setMemberModal({ open: true, editing: null });
     } else if (activeSection === 'catalog') {
+      if (!isAdminUser) return;
       setTemplateModal({ open: true, editing: null });
     } else {
       setTaskModal({ open: true, editing: null });
@@ -433,6 +604,7 @@ function AppShell() {
   }
 
   const isAdmin = currentUser.role === 'admin';
+  const isMember = currentUser.role === 'member';
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -462,7 +634,7 @@ function AppShell() {
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
-          {activeSection === 'overview' && (
+          {activeSection === 'overview' && !isMember && (
             <DashboardView
               periodKey={periodKey}
               onChangePeriod={setPeriodKey}
@@ -495,6 +667,7 @@ function AppShell() {
               contracts={contracts}
               tasks={tasks}
               taxRecords={taxRecords}
+              showContracts={!isMember}
               onSelectClient={(id) => setSelectedClientId(id)}
             />
           )}
@@ -564,7 +737,7 @@ function AppShell() {
             />
           )}
 
-          {activeSection === 'billing' && (
+          {activeSection === 'billing' && !isMember && (
             <BillingView
               userRole={currentUser.role}
               clients={clients}
@@ -577,7 +750,7 @@ function AppShell() {
             />
           )}
 
-          {activeSection === 'general-plan' && (
+          {activeSection === 'general-plan' && !isMember && (
             <GeneralPlanView
               weekKey={weekKey}
               onChangeWeek={setWeekKey}
@@ -647,7 +820,7 @@ function AppShell() {
             />
           )}
 
-          {activeSection === 'team' && (
+          {activeSection === 'team' && !isMember && (
             <TeamView
               periodKey={periodKey}
               userRole={currentUser.role}
@@ -686,13 +859,14 @@ function AppShell() {
       </div>
 
       {/* Modals */}
-      {clientModal.open && (
+      {clientModal.open && (isAdmin || Boolean(clientModal.editing)) && (
         <ClientModal
           initial={clientModal.editing}
           members={members}
+          isAdmin={isAdmin}
           onClose={() => setClientModal({ open: false, editing: null })}
           onSave={async (data) => {
-            const savedId = await saveClient(currentUser, data, clientModal.editing?.id);
+            const savedId = await saveClient(currentUser, data, clientModal.editing?.id, isAdmin);
             if (!clientModal.editing && savedId && data.status === 'active') {
               const newClientObj: ClientCompany = {
                 ...data,
@@ -730,7 +904,7 @@ function AppShell() {
         />
       )}
 
-      {contractModal.open && (
+      {contractModal.open && !isMember && (
         <ContractModal
           initial={contractModal.editing}
           defaultClientId={contractModal.clientId || selectedClientId || undefined}
@@ -748,7 +922,7 @@ function AppShell() {
         />
       )}
 
-      {invoiceModal.open && (
+      {invoiceModal.open && !isMember && (
         <InvoiceModal
           initial={invoiceModal.editing}
           defaultClientId={invoiceModal.clientId || selectedClientId || undefined}
@@ -806,7 +980,7 @@ function AppShell() {
         />
       )}
 
-      {memberModal.open && (
+      {memberModal.open && isAdmin && (
         <MemberModal
           initial={memberModal.editing}
           onClose={() => setMemberModal({ open: false, editing: null })}
@@ -817,7 +991,7 @@ function AppShell() {
         />
       )}
 
-      {templateModal.open && (
+      {templateModal.open && isAdmin && (
         <TemplateModal
           initial={templateModal.editing}
           onClose={() => setTemplateModal({ open: false, editing: null })}

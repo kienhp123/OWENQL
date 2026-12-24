@@ -70,9 +70,10 @@ const labelCls = 'block text-xs font-medium text-slate-700 mb-1';
 export const ClientModal: React.FC<{
   initial?: ClientCompany | null;
   members: Member[];
+  isAdmin?: boolean;
   onClose: () => void;
   onSave: (data: Omit<ClientCompany, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>) => Promise<void>;
-}> = ({ initial, members, onClose, onSave }) => {
+}> = ({ initial, members, isAdmin = true, onClose, onSave }) => {
   const [code, setCode] = useState(initial?.code || '');
   const [name, setName] = useState(initial?.name || '');
   const [taxCode, setTaxCode] = useState(initial?.taxCode || '');
@@ -149,7 +150,7 @@ export const ClientModal: React.FC<{
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Kế toán phụ trách</label>
-            <select className={inputCls} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+            <select className={inputCls} disabled={!isAdmin} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
               <option value="">Chưa phân công</option>
               {members.map((m) => (
                 <option key={m.id} value={m.id}>{m.name}</option>
@@ -569,7 +570,7 @@ export const TaskModal: React.FC<{
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
           <div>
             <label className={labelCls}>Phụ trách</label>
-            <select className={inputCls} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+            <select className={inputCls} disabled={Boolean(initial) && !isAdmin} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
               <option value="">Chưa phân công</option>
               {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>

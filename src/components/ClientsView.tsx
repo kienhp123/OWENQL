@@ -25,6 +25,7 @@ interface ClientsViewProps {
   contracts: Contract[];
   tasks: AccountingTask[];
   taxRecords: TaxRecord[];
+  showContracts?: boolean;
   onSelectClient: (clientId: string) => void;
 }
 
@@ -36,6 +37,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   contracts,
   tasks,
   taxRecords,
+  showContracts = true,
   onSelectClient,
 }) => {
   const [search, setSearch] = useState('');
@@ -170,7 +172,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <th className="py-3 pl-5 pr-3">Doanh nghiệp / MST</th>
                 <th className="py-3 px-3 whitespace-nowrap">Kỳ khai thuế</th>
                 <th className="py-3 px-3 whitespace-nowrap">Phụ trách</th>
-                <th className="py-3 px-3 whitespace-nowrap">Hợp đồng</th>
+                {showContracts && <th className="py-3 px-3 whitespace-nowrap">Hợp đồng</th>}
                 <th className="py-3 px-3 text-right whitespace-nowrap">Tiến độ T</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap">Thuế còn nộp</th>
                 <th className="py-3 pl-3 pr-5 whitespace-nowrap">Trạng thái</th>
@@ -179,7 +181,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={showContracts ? 7 : 6} className="px-5 py-10 text-center text-sm text-slate-500">
                     Không tìm thấy doanh nghiệp phù hợp.
                   </td>
                 </tr>
@@ -218,27 +220,29 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       <td className="py-3.5 px-3 text-xs text-slate-700 whitespace-nowrap">
                         {member?.name || '—'}
                       </td>
-                      <td className="py-3.5 px-3 text-xs whitespace-nowrap">
-                        {latestContract ? (
-                          <div>
-                            <span className="font-mono text-slate-700">{latestContract.contractNo}</span>
-                            <span className="text-slate-400"> · </span>
-                            <span
-                              className={
-                                latestContract.status === 'expired'
-                                  ? 'text-red-600 font-medium'
-                                  : latestContract.status === 'expiring'
-                                  ? 'text-amber-700 font-medium'
-                                  : 'text-emerald-700'
-                              }
-                            >
-                              {CONTRACT_STATUS_LABELS[latestContract.status]}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">Chưa có HĐ</span>
-                        )}
-                      </td>
+                      {showContracts && (
+                        <td className="py-3.5 px-3 text-xs whitespace-nowrap">
+                          {latestContract ? (
+                            <div>
+                              <span className="font-mono text-slate-700">{latestContract.contractNo}</span>
+                              <span className="text-slate-400"> · </span>
+                              <span
+                                className={
+                                  latestContract.status === 'expired'
+                                    ? 'text-red-600 font-medium'
+                                    : latestContract.status === 'expiring'
+                                    ? 'text-amber-700 font-medium'
+                                    : 'text-emerald-700'
+                                }
+                              >
+                                {CONTRACT_STATUS_LABELS[latestContract.status]}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">Chưa có HĐ</span>
+                          )}
+                        </td>
+                      )}
                       <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                         {cTasks.length > 0 ? (
                           <span className="text-slate-800">

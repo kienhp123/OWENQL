@@ -82,6 +82,9 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
   const [tab, setTab] = useState<ClientTab>('schedule');
   const canEdit = userRole === 'admin' || (userRole === 'member' && client.status !== 'closed');
   const isAdmin = userRole === 'admin';
+  const isMember = userRole === 'member';
+  const effectiveTab: ClientTab =
+    isMember && (tab === 'contracts' || tab === 'invoices') ? 'schedule' : tab;
 
   const member = members.find((m) => m.id === client.assigneeId);
 
@@ -191,8 +194,12 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
         <div className="mt-6 flex flex-wrap gap-1 border-t border-slate-100 pt-4">
           {[
             { id: 'schedule', label: `Lịch trình kỳ ${periodKey.slice(5)}/${periodKey.slice(0, 4)}` },
-            { id: 'contracts', label: `Hợp đồng (${clientContracts.length})` },
-            { id: 'invoices', label: `Hóa đơn (${clientInvoices.length})` },
+            ...(!isMember
+              ? [
+                  { id: 'contracts', label: `Hợp đồng (${clientContracts.length})` },
+                  { id: 'invoices', label: `Hóa đơn (${clientInvoices.length})` },
+                ]
+              : []),
             { id: 'taxes', label: `Thuế GTGT · TNCN · TNDN (${clientTaxes.length})` },
           ].map((item) => (
             <button
@@ -200,7 +207,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
               type="button"
               onClick={() => setTab(item.id as ClientTab)}
               className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                tab === item.id
+                effectiveTab === item.id
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
@@ -212,7 +219,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
       </div>
 
       {/* TAB 1: WORKFLOW SCHEDULE */}
-      {tab === 'schedule' && (
+      {effectiveTab === 'schedule' && (
         <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 px-5 py-4">
             <div>
@@ -344,7 +351,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
       )}
 
       {/* TAB 2: CONTRACTS */}
-      {tab === 'contracts' && (
+      {effectiveTab === 'contracts' && !isMember && (
         <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <h2 className="text-base font-semibold text-slate-900">Hợp đồng dịch vụ</h2>
@@ -418,7 +425,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
       )}
 
       {/* TAB 3: INVOICES */}
-      {tab === 'invoices' && (
+      {effectiveTab === 'invoices' && !isMember && (
         <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <h2 className="text-base font-semibold text-slate-900">Hóa đơn phí dịch vụ</h2>
@@ -493,7 +500,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
       )}
 
       {/* TAB 4: TAXES (GTGT / TNCN / TNDN) */}
-      {tab === 'taxes' && (
+      {effectiveTab === 'taxes' && (
         <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div>

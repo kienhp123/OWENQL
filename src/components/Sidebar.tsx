@@ -39,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
 }) => {
   const isAdmin = currentUser.role === 'admin';
+  const isMember = currentUser.role === 'member';
 
   const groups: {
     label: string;
@@ -47,8 +48,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       label: 'Điều hành',
       items: [
-        { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
-        { id: 'general-plan', label: 'Kế hoạch chung', icon: CalendarRange },
+        ...(!isMember
+          ? [
+              { id: 'overview' as NavSection, label: 'Tổng quan', icon: LayoutDashboard },
+              { id: 'general-plan' as NavSection, label: 'Kế hoạch chung', icon: CalendarRange },
+            ]
+          : []),
         { id: 'personal-plan', label: 'Kế hoạch cá nhân', icon: UserCheck },
       ],
     },
@@ -58,14 +63,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'clients', label: 'Khách hàng', icon: Building2 },
         { id: 'tasks', label: 'Lịch việc & Tiến độ', icon: CheckSquare },
         { id: 'taxes', label: 'Sổ thuế (GTGT · TNCN · TNDN)', icon: Landmark },
-        { id: 'billing', label: 'Hợp đồng & Hóa đơn', icon: FileText },
+        ...(!isMember
+          ? [{ id: 'billing' as NavSection, label: 'Hợp đồng & Hóa đơn', icon: FileText }]
+          : []),
       ],
     },
     {
       label: 'Hệ thống',
       items: [
         { id: 'catalog', label: 'Mẫu việc chuẩn', icon: BookOpen },
-        { id: 'team', label: 'Nhân sự', icon: Users },
+        ...(!isMember ? [{ id: 'team' as NavSection, label: 'Nhân sự', icon: Users }] : []),
         ...(isAdmin
           ? [{ id: 'accounts' as NavSection, label: 'Tài khoản', icon: ShieldCheck }]
           : []),
@@ -80,7 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => {
-            onNavigate('overview', null);
+            onNavigate(isMember ? 'personal-plan' : 'overview', null);
             onCloseMobile();
           }}
           className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md cursor-pointer"

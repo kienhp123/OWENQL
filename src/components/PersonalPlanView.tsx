@@ -543,7 +543,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {members.length > 0 && (isAdmin || members.length === 1) && (
+          {isAdmin && members.length > 0 && (
             <select
               value={activeMember?.id || ''}
               onChange={(e) => setSelectedMemberId(e.target.value)}
