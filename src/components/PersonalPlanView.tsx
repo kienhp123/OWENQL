@@ -276,38 +276,30 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
   );
 
   const overdueTasks = useMemo(
-    () => openTasks.filter((t) => isTaskOverdue(t, today)),
-    [openTasks, today]
-  );
-
-  const dueSoonTasks = useMemo(
     () =>
-      openTasks.filter((t) => {
-        if (!t.dueDate || t.dueDate < today) return false;
-        const d = daysUntil(t.dueDate, today);
-        return d !== null && d >= 0 && d <= 3;
-      }),
+      openTasks
+        .filter((t) => isTaskOverdue(t, today))
+        .sort(
+          (a, b) =>
+            (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+            a.stepOrder - b.stepOrder
+        ),
     [openTasks, today]
   );
 
-  const priorityTasks = useMemo(() => {
-    const seen = new Set<string>();
-    const out: AccountingTask[] = [];
-    for (const t of [...overdueTasks, ...dueSoonTasks]) {
-      if (!seen.has(t.id)) {
-        seen.add(t.id);
-        out.push(t);
-      }
-    }
-    return out;
-  }, [overdueTasks, dueSoonTasks]);
-
-  const waitingTasks = useMemo(
-    () => openTasks.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer),
-    [openTasks]
+  const inProgressTasks = useMemo(
+    () =>
+      myTasks
+        .filter((t) => t.status === 'Đang thực hiện')
+        .sort(
+          (a, b) =>
+            (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+            a.stepOrder - b.stepOrder
+        ),
+    [myTasks]
   );
 
-  const weekTasks = useMemo(
+  const weekDueTasks = useMemo(
     () =>
       myTasks.filter(
         (t) =>
@@ -317,6 +309,39 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
           t.dueDate <= weekEnd
       ),
     [myTasks, weekStart, weekEnd]
+  );
+
+  const weekDueOpenTasks = useMemo(
+    () =>
+      weekDueTasks
+        .filter((t) => t.status !== 'Hoàn thành')
+        .sort(
+          (a, b) =>
+            (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+            a.stepOrder - b.stepOrder
+        ),
+    [weekDueTasks]
+  );
+
+  const weekAlertTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const out: AccountingTask[] = [];
+    for (const t of [...overdueTasks, ...weekDueOpenTasks]) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    return out.sort(
+      (a, b) =>
+        (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+        a.stepOrder - b.stepOrder
+    );
+  }, [overdueTasks, weekDueOpenTasks]);
+
+  const waitingTasks = useMemo(
+    () => openTasks.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer),
+    [openTasks]
   );
 
   const upcomingTasks = useMemo(
@@ -721,19 +746,23 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
         <div className="p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Công việc trong tuần</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-blue-700 tabular-nums">
-            {weekTasks.length}
+            {inProgressTasks.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            {weekTasks.filter((t) => t.status === 'Hoàn thành').length}/{weekTasks.length} đã xong
+            Việc đang thực hiện · {inProgressTasks.filter((t) => t.dueDate && t.dueDate >= weekStart && t.dueDate <= weekEnd).length} đến hạn tuần này
           </p>
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Công việc sắp tới</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {upcomingTasks.length}
+          <p className="text-xs font-medium text-slate-500">Đến hạn trong tuần</p>
+          <p
+            className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${
+              weekDueOpenTasks.length > 0 ? 'text-amber-700' : 'text-emerald-700'
+            }`}
+          >
+            {weekDueOpenTasks.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            Hạn sau {formatDateVN(weekEnd)}
+            {weekDueTasks.filter((t) => t.status === 'Hoàn thành').length}/{weekDueTasks.length} đã xong tuần · Sau tuần: {upcomingTasks.length}
           </p>
         </div>
         <div className="p-4 sm:p-5">
@@ -744,7 +773,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
             <span className="text-amber-700">{waitingTasks.length}</span>
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            {dueSoonTasks.length} việc sắp đến hạn trong 3 ngày
+            {weekAlertTasks.length} việc cần xử lý ngay trong tuần
           </p>
         </div>
       </div>
@@ -925,8 +954,8 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
         </section>
       </div>
 
-      {/* Priority Now: Overdue & Due in 3 days */}
-      {priorityTasks.length > 0 && (
+      {/* Weekly Deadline Warning: Overdue & Due inside selected week */}
+      {weekAlertTasks.length > 0 && (
         <section
           className={`rounded-xl border bg-white overflow-hidden ${
             overdueTasks.length > 0 ? 'border-red-200' : 'border-amber-200'
@@ -950,15 +979,18 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                   overdueTasks.length > 0 ? 'text-red-900' : 'text-amber-900'
                 }`}
               >
-                Ưu tiên hôm nay &amp; 3 ngày tới ({priorityTasks.length})
+                {weekDueOpenTasks.length > 0
+                  ? `Cảnh báo: Trong tuần có ${weekDueOpenTasks.length} việc đến hạn`
+                  : `Cảnh báo: Có ${overdueTasks.length} việc đang quá hạn`}
               </h2>
             </div>
             <span
-              className={`text-xs ${
+              className={`text-xs font-medium ${
                 overdueTasks.length > 0 ? 'text-red-700' : 'text-amber-800'
               }`}
             >
-              {overdueTasks.length} quá hạn · {dueSoonTasks.length} sắp đến hạn
+              {overdueTasks.length > 0 ? `${overdueTasks.length} quá hạn · ` : ''}
+              {weekDueOpenTasks.length} đến hạn tuần ({formatDateVN(weekStart).slice(0, 5)}–{formatDateVN(weekEnd).slice(0, 5)})
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -972,7 +1004,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {priorityTasks.map((task) => renderTaskRow(task, true))}
+                {weekAlertTasks.map((task) => renderTaskRow(task, true))}
               </tbody>
             </table>
           </div>
@@ -1174,24 +1206,24 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
         </div>
       </section>
 
-      {/* Split: Tasks this week & Upcoming tasks */}
+      {/* Split: Active tasks (Công việc trong tuần) & Upcoming tasks */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
         <section className="flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
             <div className="flex items-center gap-2">
               <CalendarDays className="h-4 w-4 text-blue-700 shrink-0" />
               <h2 className="text-sm font-semibold text-slate-900">
-                Công việc trong tuần ({weekTasks.length})
+                Công việc trong tuần ({inProgressTasks.length})
               </h2>
             </div>
-            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-              {formatDateVN(weekStart).slice(0, 5)} – {formatDateVN(weekEnd).slice(0, 5)}
+            <span className="text-[11px] font-medium text-blue-700">
+              Việc đang thực hiện
             </span>
           </div>
           <div className="overflow-x-auto flex-1">
-            {weekTasks.length === 0 ? (
+            {inProgressTasks.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-slate-500">
-                Không có đầu việc nào có hạn trong tuần này.
+                Chưa có đầu việc nào ở trạng thái Đang thực hiện.
               </p>
             ) : (
               <table className="w-full text-sm">
@@ -1204,7 +1236,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {weekTasks.map((task) => renderTaskRow(task))}
+                  {inProgressTasks.map((task) => renderTaskRow(task, true))}
                 </tbody>
               </table>
             )}

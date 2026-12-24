@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Copy, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
+import { Check, Copy, Lock, Pencil, Plus, Trash2, Unlock, UserPlus } from 'lucide-react';
 import {
   AccountInvite,
   AccountingTask,
@@ -409,64 +409,96 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
-                <th className="py-3 pl-5 pr-3">Tên người dùng</th>
-                <th className="py-3 px-3">Email</th>
-                <th className="py-3 px-3 whitespace-nowrap">Vai trò</th>
-                <th className="py-3 pl-3 pr-5 whitespace-nowrap">Trạng thái</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {users.map((u) => {
-                const isSelf = u.uid === currentUser.uid;
-                return (
-                  <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-3.5 pl-5 pr-3 font-semibold text-slate-900">
-                      {u.name}
-                      {isSelf && <span className="ml-2 text-xs font-normal text-slate-400">(Bạn)</span>}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono text-xs text-slate-600">{u.email}</td>
-                    <td className="py-3.5 px-3">
-                      <select
-                        disabled={isSelf}
-                        value={u.role}
-                        onChange={(e) =>
-                          onUpdateAccess(u.id, {
-                            name: u.name,
-                            role: e.target.value as UserRole,
-                            active: u.active,
-                          })
-                        }
-                        className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-800 disabled:opacity-60"
-                      >
-                        <option value="admin">Quản trị viên</option>
-                        <option value="member">Kế toán viên</option>
-                        <option value="viewer">Chế độ xem</option>
-                      </select>
-                    </td>
-                    <td className="py-3.5 pl-3 pr-5">
-                      <button
-                        type="button"
-                        disabled={isSelf}
-                        onClick={() =>
-                          onUpdateAccess(u.id, {
-                            name: u.name,
-                            role: u.role,
-                            active: !u.active,
-                          })
-                        }
-                        className={`text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-default ${
-                          u.active ? 'text-emerald-700' : 'text-red-600'
-                        }`}
-                      >
-                        {u.active ? 'Đang hoạt động' : 'Đã tạm khóa'}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
+                  <th className="py-3 pl-5 pr-3">Tên người dùng</th>
+                  <th className="py-3 px-3">Email</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Vai trò</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Trạng thái</th>
+                  <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {users.map((u) => {
+                  const isSelf = u.uid === currentUser.uid;
+                  return (
+                    <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3.5 pl-5 pr-3 font-semibold text-slate-900">
+                        {u.name}
+                        {isSelf && <span className="ml-2 text-xs font-normal text-slate-400">(Bạn)</span>}
+                      </td>
+                      <td className="py-3.5 px-3 font-mono text-xs text-slate-600">{u.email}</td>
+                      <td className="py-3.5 px-3">
+                        <select
+                          disabled={isSelf}
+                          value={u.role}
+                          onChange={(e) =>
+                            onUpdateAccess(u.id, {
+                              name: u.name,
+                              role: e.target.value as UserRole,
+                              active: u.active,
+                            })
+                          }
+                          className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-800 disabled:opacity-60"
+                        >
+                          <option value="admin">Quản trị viên</option>
+                          <option value="member">Kế toán viên</option>
+                          <option value="viewer">Chế độ xem</option>
+                        </select>
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                            u.active ? 'text-emerald-700' : 'text-red-600'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              u.active ? 'bg-emerald-600' : 'bg-red-600'
+                            }`}
+                          />
+                          {u.active ? 'Đang hoạt động' : 'Đã tạm khóa'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                        {isSelf ? (
+                          <span className="text-xs text-slate-400">Tài khoản hiện tại</span>
+                        ) : u.active ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateAccess(u.id, {
+                                name: u.name,
+                                role: u.role,
+                                active: false,
+                              })
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                          >
+                            <Lock className="h-3.5 w-3.5" />
+                            Tạm khóa
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateAccess(u.id, {
+                                name: u.name,
+                                role: u.role,
+                                active: true,
+                              })
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                          >
+                            <Unlock className="h-3.5 w-3.5" />
+                            Mở khóa
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
           </table>
         </div>
       </section>
