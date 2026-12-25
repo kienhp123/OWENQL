@@ -575,7 +575,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="overflow-x-auto flex-1">
+          <div className="md:hidden divide-y divide-slate-100">
+            {stepBreakdown.map(({ tpl, done, total, waiting, na, pct }) => (
+              <div key={tpl.stepOrder} className="p-4 space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-[15px] font-semibold text-slate-900 leading-snug">
+                    {tpl.stepOrder}. {tpl.title}
+                  </p>
+                  <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums shrink-0">
+                    {done}/{total}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
+                  <span>
+                    {tpl.dueMonthOffset === 0 ? `Ngày ${tpl.dueDay} tháng T` : `Ngày ${tpl.dueDay} tháng T+1`}
+                    {na > 0 ? ` · ${na} K.ÁD` : ''}
+                  </span>
+                  {waiting > 0 && (
+                    <span className="font-semibold text-amber-700 tabular-nums">
+                      {waiting} chờ khách
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2.5 pt-0.5">
+                  <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        pct === 100 ? 'bg-emerald-600' : pct > 0 ? 'bg-blue-600' : 'bg-slate-200'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums w-9 text-right">
+                    {pct}%
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto flex-1">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
@@ -821,13 +859,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        <div>
           {staffSummary.length === 0 ? (
             <p className="px-5 py-8 text-center text-sm text-slate-500">
               Chưa có nhân sự kế toán nào. Thêm nhân sự trong mục Nhân sự để phân công khách hàng.
             </p>
           ) : (
-            <table className="w-full text-sm">
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {staffSummary.map((s) => (
+                  <div key={s.member.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[15px] font-semibold text-slate-900 truncate">
+                          {s.member.name}
+                        </p>
+                        <p className="text-xs text-slate-500">{s.member.position}</p>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums shrink-0">
+                        {s.clientCount} DN
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs tabular-nums">
+                      <div>
+                        <p className="text-slate-500">Tiến độ T</p>
+                        <p className="mt-0.5 font-mono font-semibold text-slate-900">
+                          {s.total > 0 ? `${s.done}/${s.total}` : '—'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Trễ / Chờ</p>
+                        <p className="mt-0.5 font-mono font-semibold">
+                          <span className={s.overdue > 0 ? 'text-red-600' : 'text-slate-500'}>
+                            {s.overdue}
+                          </span>
+                          <span className="text-slate-300 mx-1">/</span>
+                          <span className={s.waiting > 0 ? 'text-amber-700' : 'text-slate-500'}>
+                            {s.waiting}
+                          </span>
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Thuế kỳ T</p>
+                        <p className="mt-0.5 font-mono font-semibold">
+                          {s.missingTax > 0 ? (
+                            <span className="text-amber-700">Thiếu {s.missingTax}</span>
+                          ) : (
+                            <span className="text-emerald-700">Đủ</span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
                   <th className="py-2.5 pl-5 pr-3">Kế toán viên</th>
@@ -884,8 +974,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+                </tbody>
+              </table>
+              </div>
+            </>
           )}
         </div>
       </section>
@@ -998,14 +1090,100 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        <div>
           {attentionList.length === 0 ? (
             <p className="px-5 py-8 text-center text-sm text-slate-500">
               Không có đầu việc quá hạn hay chờ khách thuộc nhóm đang lọc.
             </p>
           ) : (
             <>
-              <table className="w-full text-sm">
+              {/* Mobile Cards */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {(showAllAttention ? attentionList : attentionList.slice(0, 12)).map((task) => {
+                  const client = clientMap.get(task.clientId);
+                  const member = memberMap.get(task.assigneeId);
+                  const overdue = isTaskOverdue(task);
+                  const diff = daysUntil(task.dueDate);
+                  return (
+                    <div key={task.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('clients', task.clientId)}
+                          className="text-left text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                        >
+                          {client?.name || 'Doanh nghiệp'}
+                        </button>
+                        <span className="font-mono text-xs font-semibold text-slate-600 shrink-0 tabular-nums">
+                          {task.periodKey.slice(5)}/{task.periodKey.slice(0, 4)}
+                        </span>
+                      </div>
+
+                      {onEditTask ? (
+                        <button
+                          type="button"
+                          onClick={() => onEditTask(task)}
+                          className="text-left text-[15px] font-semibold text-slate-900 leading-snug hover:text-blue-700 cursor-pointer block"
+                        >
+                          {task.stepOrder}. {task.title}
+                        </button>
+                      ) : (
+                        <p className="text-[15px] font-semibold text-slate-900 leading-snug">
+                          {task.stepOrder}. {task.title}
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2 text-xs text-slate-600">
+                        <div>
+                          <span className="text-slate-400">Hạn: </span>
+                          <span
+                            className={`font-mono tabular-nums ${
+                              overdue ? 'font-semibold text-red-600' : 'text-slate-700'
+                            }`}
+                          >
+                            {formatDateVN(task.dueDate)}
+                          </span>
+                          {overdue && diff !== null && diff < 0 && (
+                            <span className="ml-1 font-semibold text-red-600">
+                              (Trễ {Math.abs(diff)}n)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-right truncate">
+                          <span className="text-slate-400">PT: </span>
+                          <span className="font-medium text-slate-700">
+                            {member?.name || 'Chưa giao'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {canEdit ? (
+                        <select
+                          value={task.status}
+                          onChange={(e) =>
+                            onQuickStatusChange(task, e.target.value as TaskStatus)
+                          }
+                          className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                        >
+                          {TASK_STATUSES.map((st) => (
+                            <option key={st} value={st} className="text-slate-900">
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <p className={`text-sm font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                          {task.status}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
                     <th className="py-2.5 pl-5 pr-3">Doanh nghiệp</th>
@@ -1098,6 +1276,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   })}
                 </tbody>
               </table>
+              </div>
               {attentionList.length > 12 && (
                 <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-2.5 text-center">
                   <button

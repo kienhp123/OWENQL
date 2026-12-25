@@ -219,14 +219,14 @@ export const TaxesView: React.FC<TaxesViewProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm doanh nghiệp, mã số thuế, kỳ..."
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
+            className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
           />
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-1 self-start">
           <button
             type="button"
             onClick={() => setScope('period')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+            className={`rounded-md px-3.5 py-2 sm:py-1.5 text-sm sm:text-xs font-medium cursor-pointer whitespace-nowrap ${
               scope === 'period'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -237,7 +237,7 @@ export const TaxesView: React.FC<TaxesViewProps> = ({
           <button
             type="button"
             onClick={() => setScope('all')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+            className={`rounded-md px-3.5 py-2 sm:py-1.5 text-sm sm:text-xs font-medium cursor-pointer whitespace-nowrap ${
               scope === 'all'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -248,9 +248,90 @@ export const TaxesView: React.FC<TaxesViewProps> = ({
         </div>
       </div>
 
-      {/* Ledger Table */}
+      {/* Ledger Table & Mobile Cards */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="md:hidden">
+          {rows.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-slate-500">
+              Chưa có số liệu thuế trong phạm vi đang xem.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {rows.map((r) => {
+                const client = clientMap.get(r.clientId);
+                const { remaining } = computeTaxTotals(r);
+                return (
+                  <div
+                    key={r.id}
+                    onClick={() => canEdit && onEditTax(r)}
+                    className={`p-4 space-y-3 ${canEdit ? 'active:bg-slate-50 cursor-pointer' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[15px] font-semibold text-slate-900 leading-snug">
+                          {client?.name || 'Doanh nghiệp'}
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-500 font-mono">
+                          MST {client?.taxCode || '—'} · {r.periodKey} ({r.periodType === 'quarter' ? 'Quý' : 'Tháng'})
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-[11px] text-slate-400">Còn nộp</p>
+                        <p
+                          className={`font-mono text-sm font-semibold tabular-nums ${
+                            remaining > 0 ? 'text-red-600' : remaining < 0 ? 'text-blue-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {remaining > 0
+                            ? formatVND(remaining)
+                            : remaining < 0
+                            ? `Dư ${formatVND(Math.abs(remaining))}`
+                            : 'Đã nộp đủ'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-600">GTGT</span>
+                        <span className="font-mono tabular-nums text-slate-900">
+                          {formatVND(r.vatEstimated)} ·{' '}
+                          <span className="text-emerald-700">
+                            Đã {formatVND(r.vatPaid)}
+                            {r.vatPaidDate ? ` (${formatDateVN(r.vatPaidDate).slice(0, 5)})` : ''}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-600">TNCN</span>
+                        <span className="font-mono tabular-nums text-slate-900">
+                          {formatVND(r.pitEstimated)} ·{' '}
+                          <span className="text-emerald-700">
+                            Đã {formatVND(r.pitPaid)}
+                            {r.pitPaidDate ? ` (${formatDateVN(r.pitPaidDate).slice(0, 5)})` : ''}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-600">TNDN</span>
+                        <span className="font-mono tabular-nums text-slate-900">
+                          {formatVND(r.citEstimated)} ·{' '}
+                          <span className="text-emerald-700">
+                            Đã {formatVND(r.citPaid)}
+                            {r.citPaidDate ? ` (${formatDateVN(r.citPaidDate).slice(0, 5)})` : ''}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                    {r.notes && <p className="text-xs text-slate-500">{r.notes}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -8,6 +9,7 @@ import {
   Flag,
   Landmark,
   Save,
+  Table2,
   Users,
 } from 'lucide-react';
 import {
@@ -106,6 +108,9 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
   const canEdit = currentUser.role === 'admin' || currentUser.role === 'member';
 
   const [riskFilter, setRiskFilter] = useState<'all' | 'overdue' | 'waiting'>('all');
+  const [workloadViewMode, setWorkloadViewMode] = useState<'chart' | 'table'>('chart');
+  const [workloadChartMetric, setWorkloadChartMetric] = useState<'open' | 'week'>('open');
+  const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
   const [focus, setFocus] = useState('');
   const [goals, setGoals] = useState('');
   const [blockers, setBlockers] = useState('');
@@ -203,6 +208,19 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
       const mbWeekDone = mbWeek.filter((t) => t.status === 'Hoàn thành').length;
       const mbOverdue = mbOpen.filter((t) => isTaskOverdue(t, today)).length;
       const mbWaiting = mbOpen.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer).length;
+      const mbWaitingOnly = mbOpen.filter(
+        (t) => !isTaskOverdue(t, today) && (t.status === 'Chờ khách' || t.waitingCustomer)
+      ).length;
+      const mbInProgressOnly = mbOpen.filter(
+        (t) =>
+          !isTaskOverdue(t, today) &&
+          !(t.status === 'Chờ khách' || t.waitingCustomer) &&
+          t.status === 'Đang thực hiện'
+      ).length;
+      const mbTodoOnly = Math.max(
+        0,
+        mbOpen.length - mbOverdue - mbWaitingOnly - mbInProgressOnly
+      );
       const pct = mbWeek.length > 0 ? Math.round((mbWeekDone / mbWeek.length) * 100) : 0;
       const personalPlan = plans.find(
         (p) =>
@@ -214,8 +232,13 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
         member: mb,
         clientCount: assignedClients.length,
         openCount: mbOpen.length,
+        overdueOnly: mbOverdue,
+        waitingOnly: mbWaitingOnly,
+        inProgressOnly: mbInProgressOnly,
+        todoOnly: mbTodoOnly,
         weekDone: mbWeekDone,
         weekTotal: mbWeek.length,
+        weekRemaining: Math.max(0, mbWeek.length - mbWeekDone),
         overdue: mbOverdue,
         waiting: mbWaiting,
         pct,
@@ -223,6 +246,36 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
       };
     });
   }, [members, clients, applicableTasks, clientMap, weekStart, weekEnd, today, plans, weekKey]);
+
+  const sortedWorkloadRows = useMemo(() => {
+    const copy = [...workloadRows];
+    if (workloadChartMetric === 'week') {
+      copy.sort((a, b) => b.weekTotal - a.weekTotal || b.openCount - a.openCount);
+    } else {
+      copy.sort((a, b) => b.openCount - a.openCount || b.overdue - a.overdue);
+    }
+    return copy;
+  }, [workloadRows, workloadChartMetric]);
+
+  const workloadChartStats = useMemo(() => {
+    const values = sortedWorkloadRows.map((w) =>
+      workloadChartMetric === 'week' ? w.weekTotal : w.openCount
+    );
+    const rawMax = Math.max(0, ...values);
+    const step = rawMax <= 8 ? 2 : rawMax <= 20 ? 5 : rawMax <= 40 ? 10 : 20;
+    const axisMax = Math.max(step * 4, Math.ceil(rawMax / step) * step);
+    const ticks = [0, axisMax * 0.25, axisMax * 0.5, axisMax * 0.75, axisMax];
+    const avg =
+      values.length > 0
+        ? Math.round((values.reduce((s, v) => s + v, 0) / values.length) * 10) / 10
+        : 0;
+    return { axisMax, ticks, avg };
+  }, [sortedWorkloadRows, workloadChartMetric]);
+
+  const activeWorkloadDetail = useMemo(
+    () => sortedWorkloadRows.find((w) => w.member.id === hoveredMemberId) || null,
+    [sortedWorkloadRows, hoveredMemberId]
+  );
 
   // Taxes outstanding for selected periodKey
   const unpaidTaxes = useMemo(() => {
@@ -312,11 +365,11 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white">
+          <div className="inline-flex h-10 sm:h-9 items-center rounded-lg border border-slate-200 bg-white">
             <button
               type="button"
               onClick={() => onChangeWeek(shiftISOWeek(weekKey, -1))}
-              className="flex h-full w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-l-lg cursor-pointer"
+              className="flex h-full w-9 sm:w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-l-lg cursor-pointer"
               aria-label="Tuần trước"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -327,7 +380,7 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeWeek(shiftISOWeek(weekKey, 1))}
-              className="flex h-full w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-r-lg cursor-pointer"
+              className="flex h-full w-9 sm:w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-r-lg cursor-pointer"
               aria-label="Tuần sau"
             >
               <ChevronRight className="h-4 w-4" />
@@ -337,7 +390,7 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeWeek(getCurrentISOWeek())}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              className="h-10 sm:h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
               Tuần này
             </button>
@@ -346,7 +399,7 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
             Xuất CSV
@@ -400,24 +453,357 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
 
       {/* 1. Workload by Team Member */}
       <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-blue-700 shrink-0" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Tải công việc theo nhân sự
-            </h2>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Tải công việc theo nhân sự
+              </h2>
+              <p className="text-xs text-slate-500">
+                {members.length} kế toán viên · Trung bình{' '}
+                <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                  {workloadChartStats.avg}
+                </span>{' '}
+                {workloadChartMetric === 'week' ? 'việc tuần/người' : 'việc đang mở/người'}
+              </p>
+            </div>
           </div>
-          <span className="text-xs text-slate-500">
-            {members.length} kế toán viên
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {workloadViewMode === 'chart' && (
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setWorkloadChartMetric('open')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                    workloadChartMetric === 'open'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Việc đang mở
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkloadChartMetric('week')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                    workloadChartMetric === 'week'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tiến độ tuần
+                </button>
+              </div>
+            )}
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setWorkloadViewMode('chart')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  workloadViewMode === 'chart'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Biểu đồ
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkloadViewMode('table')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  workloadViewMode === 'table'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                Bảng số liệu
+              </button>
+            </div>
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          {workloadRows.length === 0 ? (
-            <p className="px-5 py-8 text-center text-sm text-slate-500">
-              Chưa có nhân sự kế toán nào để tổng hợp.
-            </p>
-          ) : (
-            <table className="w-full text-sm">
+
+        {workloadRows.length === 0 ? (
+          <p className="px-5 py-8 text-center text-sm text-slate-500">
+            Chưa có nhân sự kế toán nào để tổng hợp.
+          </p>
+        ) : workloadViewMode === 'chart' ? (
+          <div className="p-5 space-y-4">
+            {/* Legend */}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              {workloadChartMetric === 'open' ? (
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-red-600 shrink-0" />
+                    Quá hạn
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-amber-500 shrink-0" />
+                    Chờ khách
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-blue-600 shrink-0" />
+                    Đang thực hiện
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-300 shrink-0" />
+                    Cần làm
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-emerald-600 shrink-0" />
+                    Đã hoàn thành trong tuần
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-300 shrink-0" />
+                    Còn lại trong tuần
+                  </span>
+                </div>
+              )}
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                <span className="inline-block h-3 w-0 border-l-2 border-dashed border-slate-400" />
+                Mức TB: {workloadChartStats.avg} việc
+              </span>
+            </div>
+
+            {/* Horizontal Stacked Bar Chart */}
+            <div className="relative space-y-2.5">
+              {/* Chart axis header */}
+              <div className="hidden md:grid md:grid-cols-[200px_1fr_180px] items-center gap-4 text-[10px] font-mono text-slate-400 tabular-nums">
+                <span>Kế toán viên</span>
+                <div className="relative h-4">
+                  {workloadChartStats.ticks.map((tick, idx) => {
+                    const leftPct = (tick / workloadChartStats.axisMax) * 100;
+                    return (
+                      <span
+                        key={tick}
+                        className={`absolute top-0 ${
+                          idx === 0
+                            ? 'translate-x-0'
+                            : idx === workloadChartStats.ticks.length - 1
+                            ? '-translate-x-full'
+                            : '-translate-x-1/2'
+                        }`}
+                        style={{ left: `${leftPct}%` }}
+                      >
+                        {tick}
+                      </span>
+                    );
+                  })}
+                </div>
+                <span className="text-right">Tổng hợp nhanh</span>
+              </div>
+
+              {/* Rows + Vertical Grid Overlay */}
+              <div className="relative space-y-2">
+                {sortedWorkloadRows.map((w) => {
+                  const totalVal = workloadChartMetric === 'week' ? w.weekTotal : w.openCount;
+                  const axisMax = workloadChartStats.axisMax;
+                  const avgLeftPct = Math.min(100, (workloadChartStats.avg / axisMax) * 100);
+                  const isHovered = hoveredMemberId === w.member.id;
+
+                  const segments =
+                    workloadChartMetric === 'open'
+                      ? [
+                          { key: 'overdue', label: 'Quá hạn', val: w.overdueOnly, cls: 'bg-red-600' },
+                          { key: 'waiting', label: 'Chờ khách', val: w.waitingOnly, cls: 'bg-amber-500' },
+                          { key: 'progress', label: 'Đang làm', val: w.inProgressOnly, cls: 'bg-blue-600' },
+                          { key: 'todo', label: 'Cần làm', val: w.todoOnly, cls: 'bg-slate-300' },
+                        ]
+                      : [
+                          { key: 'done', label: 'Hoàn thành', val: w.weekDone, cls: 'bg-emerald-600' },
+                          { key: 'rem', label: 'Còn lại', val: w.weekRemaining, cls: 'bg-slate-300' },
+                        ];
+
+                  const totalBarPct = Math.min(100, (totalVal / axisMax) * 100);
+
+                  return (
+                    <div
+                      key={w.member.id}
+                      onMouseEnter={() => setHoveredMemberId(w.member.id)}
+                      onMouseLeave={() => setHoveredMemberId((prev) => (prev === w.member.id ? null : prev))}
+                      className={`grid grid-cols-1 md:grid-cols-[200px_1fr_180px] items-center gap-2 md:gap-4 rounded-lg px-2.5 py-2 transition-colors ${
+                        isHovered ? 'bg-slate-50' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center justify-between md:block">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {w.member.name}
+                          </p>
+                          <span className="md:hidden font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                            {totalVal} việc
+                          </span>
+                        </div>
+                        <p className="truncate text-[11px] text-slate-500 tabular-nums">
+                          {w.clientCount} DN · {w.member.position}
+                        </p>
+                      </div>
+
+                      {/* Plot area */}
+                      <div className="relative h-8 flex items-center">
+                        {/* Vertical grid lines */}
+                        <div className="pointer-events-none absolute inset-0">
+                          {workloadChartStats.ticks.slice(1).map((tick) => (
+                            <div
+                              key={tick}
+                              className="absolute inset-y-0 border-l border-slate-100"
+                              style={{ left: `${(tick / axisMax) * 100}%` }}
+                            />
+                          ))}
+                          {workloadChartStats.avg > 0 && (
+                            <div
+                              className="absolute inset-y-0 border-l-2 border-dashed border-slate-400/70 z-10"
+                              style={{ left: `${avgLeftPct}%` }}
+                              title={`Trung bình: ${workloadChartStats.avg} việc`}
+                            />
+                          )}
+                        </div>
+
+                        {/* Stacked bar track */}
+                        <div className="relative z-0 flex h-6 w-full items-center">
+                          {totalVal > 0 ? (
+                            <div
+                              className="flex h-full overflow-hidden rounded-md bg-slate-100 transition-all duration-200"
+                              style={{ width: `${Math.max(totalBarPct, 3)}%` }}
+                            >
+                              {segments
+                                .filter((seg) => seg.val > 0)
+                                .map((seg) => {
+                                  const segShare = (seg.val / totalVal) * 100;
+                                  return (
+                                    <div
+                                      key={seg.key}
+                                      style={{ width: `${segShare}%` }}
+                                      title={`${w.member.name} · ${seg.label}: ${seg.val}`}
+                                      className={`flex h-full items-center justify-center text-[10px] font-mono font-semibold text-white tabular-nums transition-opacity ${seg.cls} ${
+                                        seg.key === 'todo' || seg.key === 'rem' ? '!text-slate-700' : ''
+                                      }`}
+                                    >
+                                      {segShare >= 14 ? seg.val : ''}
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          ) : (
+                            <div className="h-1.5 w-8 rounded-full bg-slate-200" />
+                          )}
+                          <span className="ml-2 font-mono text-xs font-semibold text-slate-800 tabular-nums shrink-0">
+                            {totalVal}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Right compact breakdown */}
+                      <div className="flex items-center justify-between md:justify-end gap-3 text-xs font-mono tabular-nums">
+                        {workloadChartMetric === 'open' ? (
+                          <>
+                            <span className={w.overdue > 0 ? 'font-semibold text-red-600' : 'text-slate-400'}>
+                              Trễ {w.overdue}
+                            </span>
+                            <span className={w.waiting > 0 ? 'font-semibold text-amber-700' : 'text-slate-400'}>
+                              Chờ {w.waiting}
+                            </span>
+                            <span className="text-slate-500">
+                              Tuần {w.weekDone}/{w.weekTotal}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-semibold text-emerald-700">
+                              {w.pct}%
+                            </span>
+                            <span className="text-slate-600">
+                              {w.weekDone}/{w.weekTotal} việc
+                            </span>
+                            <span className={w.overdue > 0 ? 'font-semibold text-red-600' : 'text-slate-400'}>
+                              Trễ {w.overdue}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Active / Hovered detail footer */}
+            <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 min-h-[32px]">
+              {activeWorkloadDetail ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700 tabular-nums">
+                  <span className="font-semibold text-slate-900">
+                    {activeWorkloadDetail.member.name}:
+                  </span>
+                  <span>{activeWorkloadDetail.clientCount} doanh nghiệp</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    <strong className="font-mono">{activeWorkloadDetail.openCount}</strong> việc đang mở (
+                    <span className="text-red-600 font-medium">{activeWorkloadDetail.overdueOnly} quá hạn</span>,{' '}
+                    <span className="text-amber-700 font-medium">{activeWorkloadDetail.waitingOnly} chờ khách</span>,{' '}
+                    <span className="text-blue-700 font-medium">{activeWorkloadDetail.inProgressOnly} đang làm</span>,{' '}
+                    {activeWorkloadDetail.todoOnly} cần làm)
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Tuần {weekKey}: <strong className="font-mono">{activeWorkloadDetail.weekDone}/{activeWorkloadDetail.weekTotal}</strong> ({activeWorkloadDetail.pct}%)
+                  </span>
+                </div>
+              ) : (
+                <span>
+                  Di chuột lên thanh nhân sự để xem cơ cấu chi tiết · Đường nét đứt dọc thể hiện mức tải trung bình toàn phòng.
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Mobile Workload Cards (< md) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {sortedWorkloadRows.map((w) => (
+                <div key={w.member.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[15px] font-semibold text-slate-900">{w.member.name}</p>
+                      <p className="text-xs text-slate-500">
+                        {w.member.position} · {w.clientCount} DN
+                      </p>
+                    </div>
+                    <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                      {w.openCount} mở
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
+                    <div>
+                      <p className="text-[11px] text-slate-500">Quá hạn</p>
+                      <p className={`font-mono font-semibold tabular-nums ${w.overdue > 0 ? 'text-red-600' : 'text-slate-700'}`}>
+                        {w.overdue}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-slate-500">Chờ khách</p>
+                      <p className={`font-mono font-semibold tabular-nums ${w.waiting > 0 ? 'text-amber-700' : 'text-slate-700'}`}>
+                        {w.waiting}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-slate-500">Tuần ({w.pct}%)</p>
+                      <p className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {w.weekDone}/{w.weekTotal}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
                   <th className="py-2.5 pl-5 pr-3">Kế toán viên</th>
@@ -429,7 +815,7 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {workloadRows.map((w) => (
+                {sortedWorkloadRows.map((w) => (
                   <tr key={w.member.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 pl-5 pr-3">
                       <div className="font-semibold text-slate-900">{w.member.name}</div>
@@ -474,8 +860,9 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </section>
 
       {/* 2. Bottlenecks & Risks + 3. Week Deadlines */}
@@ -509,7 +896,78 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
               ))}
             </div>
           </div>
-          <div className="overflow-x-auto flex-1">
+          {/* Mobile Risks Cards (< md) */}
+          <div className="md:hidden flex-1">
+            {visibleRisks.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                Không có nút thắt nào thuộc nhóm đang lọc.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {visibleRisks.slice(0, 12).map(({ task, overdue, waiting }) => {
+                  const client = clientMap.get(task.clientId);
+                  const member = memberMap.get(task.assigneeId);
+                  return (
+                    <div key={task.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => onEditTask(task)}
+                            className="text-left text-[15px] font-semibold text-slate-900 hover:text-blue-700 leading-snug cursor-pointer"
+                          >
+                            {task.stepOrder}. {task.title}
+                          </button>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500">
+                            <button
+                              type="button"
+                              onClick={() => onNavigate('clients', task.clientId)}
+                              className="font-medium text-slate-700 hover:text-blue-700 hover:underline cursor-pointer text-left"
+                            >
+                              {client?.name || 'Doanh nghiệp'}
+                            </button>
+                            <span aria-hidden="true">·</span>
+                            <span>{member?.name || '—'}</span>
+                            {waiting && (
+                              <span className="inline-flex items-center gap-0.5 text-amber-700 font-medium">
+                                · <Flag className="h-3 w-3" /> Chờ khách
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono text-xs tabular-nums shrink-0 ${
+                            overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+                          }`}
+                        >
+                          {formatDateVN(task.dueDate).slice(0, 5)}
+                        </span>
+                      </div>
+                      {canEdit ? (
+                        <select
+                          value={task.status}
+                          onChange={(e) => onQuickStatusChange(task, e.target.value as TaskStatus)}
+                          className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold ${TASK_STATUS_STYLE[task.status]}`}
+                        >
+                          {TASK_STATUSES.map((st) => (
+                            <option key={st} value={st} className="text-slate-900">
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                          {task.status}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto flex-1">
             {visibleRisks.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-slate-500">
                 Không có nút thắt nào thuộc nhóm đang lọc.
@@ -667,7 +1125,50 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
               Mở sổ thuế
             </button>
           </div>
-          <div className="overflow-x-auto flex-1">
+          {/* Mobile Unpaid Taxes Cards (< md) */}
+          <div className="md:hidden flex-1">
+            {unpaidTaxes.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                Không có số thuế còn tồn đọng trong {formatPeriodLabel(periodKey)}.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {unpaidTaxes.slice(0, 8).map(({ record, totals }) => (
+                  <div key={record.id} className="p-4 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('clients', record.clientId)}
+                      className="text-left text-[15px] font-semibold text-slate-900 hover:text-blue-700 cursor-pointer"
+                    >
+                      {clientMap.get(record.clientId)?.name || 'Doanh nghiệp'}
+                    </button>
+                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
+                      <div>
+                        <p className="text-[11px] text-slate-500">Tạm nộp</p>
+                        <p className="font-mono text-slate-800 tabular-nums">
+                          {formatVND(totals.totalEstimated)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">Đã nộp</p>
+                        <p className="font-mono text-emerald-700 tabular-nums">
+                          {formatVND(totals.totalPaid)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">Còn nộp</p>
+                        <p className="font-mono font-semibold text-red-600 tabular-nums">
+                          {formatVND(totals.remaining)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto flex-1">
             {unpaidTaxes.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-slate-500">
                 Không có số thuế còn tồn đọng trong {formatPeriodLabel(periodKey)}.

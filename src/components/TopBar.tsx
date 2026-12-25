@@ -7,6 +7,7 @@ import {
   UserRole,
 } from '../types';
 import { formatDateVN } from '../utils/accounting';
+import { canShowPrimaryAction } from './MobileBottomNav';
 
 interface TopBarProps {
   userRole: UserRole;
@@ -61,22 +62,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const unreadCount = notifications.filter((n) => n.unread).length;
 
   const isMember = userRole === 'member';
-  const canCreate =
-    userRole === 'admin' ||
-    (isMember &&
-      !(activeSection === 'clients' && !selectedClient) &&
-      activeSection !== 'billing' &&
-      activeSection !== 'team' &&
-      activeSection !== 'accounts' &&
-      activeSection !== 'catalog' &&
-      activeSection !== 'workflow');
-
-  const showPrimaryBtn =
-    canCreate &&
-    activeSection !== 'general-plan' &&
-    activeSection !== 'personal-plan' &&
-    activeSection !== 'workflow' &&
-    activeSection !== 'accounts';
+  const showPrimaryBtn = canShowPrimaryAction(userRole, activeSection, selectedClient);
 
   const primaryLabel =
     activeSection === 'clients' && !selectedClient
@@ -92,19 +78,34 @@ export const TopBar: React.FC<TopBarProps> = ({
       : 'Tạo công việc';
 
   return (
-    <header className="sticky top-0 z-30 flex h-15 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 sm:px-6 lg:px-8 backdrop-blur-sm no-print">
+    <header className="sticky top-0 z-30 flex h-14 sm:h-15 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-3.5 sm:px-6 lg:px-8 backdrop-blur-sm no-print">
       {/* Left: Mobile toggle + Breadcrumb */}
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"
           onClick={onOpenMobileMenu}
-          className="inline-flex items-center justify-center rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden shrink-0"
           aria-label="Mở menu điều hướng"
         >
           <Menu className="h-5 w-5" />
         </button>
 
-        <nav aria-label="Đường dẫn" className="flex min-w-0 items-center gap-1.5 text-sm">
+        {/* Mobile compact title */}
+        <div className="flex min-w-0 items-center gap-2 sm:hidden">
+          <img
+            src={`${import.meta.env.BASE_URL}assets/aistudio/logo_owen_141586aa.png`}
+            alt="OWEN Ltd."
+            className="h-6 w-auto object-contain shrink-0"
+          />
+          <span className="truncate text-base font-semibold text-slate-900">
+            {activeSection === 'clients' && selectedClient
+              ? selectedClient.name
+              : SECTION_LABELS[activeSection]}
+          </span>
+        </div>
+
+        {/* Tablet/Desktop full breadcrumb */}
+        <nav aria-label="Đường dẫn" className="hidden sm:flex min-w-0 items-center gap-1.5 text-sm">
           <button
             type="button"
             onClick={() => onNavigate(isMember ? 'personal-plan' : 'overview', null)}
@@ -128,7 +129,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 Khách hàng
               </button>
               <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
-              <span className="truncate font-semibold text-slate-900 max-w-[180px] sm:max-w-[320px]">
+              <span className="truncate font-semibold text-slate-900 max-w-[240px] lg:max-w-[360px]">
                 {selectedClient.name}
               </span>
             </>
@@ -140,13 +141,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         </nav>
       </div>
 
-      {/* Right: Activity notifications + primary action */}
+      {/* Right: Activity notifications + desktop primary action */}
       <div className="flex items-center gap-2.5 shrink-0">
         <div className="relative" ref={popoverRef}>
           <button
             type="button"
             onClick={() => setNotifOpen((v) => !v)}
-            className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            className="relative inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
             aria-label="Thông báo hoạt động"
           >
             <Bell className="h-4 w-4" />
@@ -225,7 +226,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onPrimaryAction}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-4 w-4 shrink-0" />
             <span>{primaryLabel}</span>

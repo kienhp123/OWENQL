@@ -56,7 +56,99 @@ export const TeamView: React.FC<TeamViewProps> = ({
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Team Cards (< md) */}
+        <div className="md:hidden">
+          {members.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-slate-500">
+              Chưa có nhân sự kế toán nào.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {members.map((mb) => {
+                const assignedClients = clients.filter(
+                  (c) => c.assigneeId === mb.id && c.status !== 'closed'
+                );
+                const mbTasks = tasks.filter(
+                  (t) =>
+                    t.assigneeId === mb.id &&
+                    t.periodKey === periodKey &&
+                    t.status !== 'Không áp dụng'
+                );
+                const done = mbTasks.filter((t) => t.status === 'Hoàn thành').length;
+                const initials = mb.name
+                  .split(' ')
+                  .filter(Boolean)
+                  .slice(-2)
+                  .map((w) => w[0]?.toUpperCase())
+                  .join('');
+                return (
+                  <div key={mb.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                          style={{ backgroundColor: mb.color || '#1d4ed8' }}
+                        >
+                          {initials || 'KT'}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[15px] font-semibold text-slate-900 truncate">
+                            {mb.name}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate">{mb.position}</p>
+                        </div>
+                      </div>
+                      {isAdmin && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onEditMember(mb)}
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            title="Chỉnh sửa"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteMember(mb)}
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                            title="Xóa"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-600 space-y-0.5">
+                      <p className="truncate">{mb.email}</p>
+                      {mb.phone && (
+                        <a href={`tel:${mb.phone}`} className="font-mono text-blue-700 block">
+                          {mb.phone}
+                        </a>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
+                      <div>
+                        <p className="text-[11px] text-slate-500">DN phụ trách</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {assignedClients.length}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">Tiến độ kỳ {periodKey}</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {done}/{mbTasks.length}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
@@ -286,7 +378,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nhanvien@gmail.com"
-              className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
           <div className="md:col-span-3">
@@ -298,7 +390,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="VD: Nguyễn Minh Anh"
-              className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
           <div className="md:col-span-2">
@@ -308,7 +400,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as UserRole)}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+              className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm sm:text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
             >
               <option value="admin">Quản trị viên</option>
               <option value="member">Kế toán viên</option>
@@ -319,7 +411,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="h-9 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              className="h-10 sm:h-9 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm sm:text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               {saving ? 'Đang lưu...' : 'Thêm tài khoản'}
@@ -337,7 +429,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
       {/* Pending Invites (waiting for first sign-in) */}
       {pendingInvites.length > 0 && (
         <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
             <h2 className="text-sm font-semibold text-slate-900">
               Chờ đăng nhập lần đầu ({pendingInvites.length})
             </h2>
@@ -345,7 +437,43 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               Tự động kích hoạt vai trò khi đăng nhập Google
             </span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {pendingInvites.map((inv) => (
+              <div key={inv.id} className="p-4 space-y-2.5">
+                <div>
+                  <p className="text-[15px] font-semibold text-slate-900">{inv.name || 'Chưa đặt tên'}</p>
+                  <p className="font-mono text-xs text-slate-600 break-all">{inv.email}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={inv.role}
+                    onChange={(e) =>
+                      void onSaveInvite({
+                        email: inv.email,
+                        name: inv.name,
+                        role: e.target.value as UserRole,
+                        active: inv.active,
+                      })
+                    }
+                    className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800"
+                  >
+                    <option value="admin">Quản trị viên</option>
+                    <option value="member">Kế toán viên</option>
+                    <option value="viewer">Chế độ xem</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteInvite(inv.email)}
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer shrink-0"
+                    title="Xóa lời mời"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
@@ -407,7 +535,89 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             Tài khoản đã đăng nhập ({users.length})
           </h2>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile Active Users Cards (< md) */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {users.map((u) => {
+            const isSelf = u.uid === currentUser.uid;
+            return (
+              <div key={u.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-semibold text-slate-900">
+                      {u.name}
+                      {isSelf && <span className="ml-1.5 text-xs font-normal text-slate-400">(Bạn)</span>}
+                    </p>
+                    <p className="font-mono text-xs text-slate-600 break-all">{u.email}</p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 ${
+                      u.active ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        u.active ? 'bg-emerald-600' : 'bg-red-600'
+                      }`}
+                    />
+                    {u.active ? 'Hoạt động' : 'Tạm khóa'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    disabled={isSelf}
+                    value={u.role}
+                    onChange={(e) =>
+                      onUpdateAccess(u.id, {
+                        name: u.name,
+                        role: e.target.value as UserRole,
+                        active: u.active,
+                      })
+                    }
+                    className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 disabled:opacity-60"
+                  >
+                    <option value="admin">Quản trị viên</option>
+                    <option value="member">Kế toán viên</option>
+                    <option value="viewer">Chế độ xem</option>
+                  </select>
+                  {!isSelf &&
+                    (u.active ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateAccess(u.id, {
+                            name: u.name,
+                            role: u.role,
+                            active: false,
+                          })
+                        }
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        Khóa
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateAccess(u.id, {
+                            name: u.name,
+                            role: u.role,
+                            active: true,
+                          })
+                        }
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 cursor-pointer shrink-0"
+                      >
+                        <Unlock className="h-3.5 w-3.5" />
+                        Mở
+                      </button>
+                    ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">

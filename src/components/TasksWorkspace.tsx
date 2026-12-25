@@ -68,7 +68,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  const [mobileKanbanTab, setMobileKanbanTab] = useState<TaskStatus>('Đang thực hiện');
+  const [expandedClientIds, setExpandedClientIds] = useState<Record<string, boolean>>({});
   const canEdit = userRole === 'admin' || userRole === 'member';
+
+  const toggleClientExpand = (clientId: string) => {
+    setExpandedClientIds((prev) => ({ ...prev, [clientId]: !prev[clientId] }));
+  };
 
   const stepHeaders = useMemo(() => {
     const src = templates.length > 0 ? templates : DEFAULT_ACCOUNTING_TEMPLATES;
@@ -184,13 +190,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Tìm doanh nghiệp, MST..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
+              className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
             />
           </div>
           <select
             value={assigneeFilter}
             onChange={(e) => setAssigneeFilter(e.target.value)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="h-10 sm:h-9 flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-3 text-sm sm:text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="all">Mọi kế toán</option>
             {members.map((m) => (
@@ -203,7 +209,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'all' | TaskStatus)}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="hidden md:block h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               <option value="all">Mọi trạng thái</option>
               {TASK_STATUSES.map((st) => (
@@ -219,7 +225,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('matrix')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 sm:py-1.5 text-sm sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === 'matrix'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -231,7 +237,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('kanban')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 sm:py-1.5 text-sm sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === 'kanban'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -246,7 +252,149 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
       {/* MATRIX VIEW */}
       {viewMode === 'matrix' ? (
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Card Matrix (< md) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {visibleClients.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-slate-500">
+                Không có doanh nghiệp nào khớp bộ lọc.
+              </p>
+            ) : (
+              visibleClients.map((client) => {
+                const cTasks = periodTasks.filter((t) => t.clientId === client.id);
+                const applicable = cTasks.filter((t) => t.status !== 'Không áp dụng');
+                const doneCount = applicable.filter((t) => t.status === 'Hoàn thành').length;
+                const overdueCount = applicable.filter((t) => isTaskOverdue(t)).length;
+                const isExpanded = Boolean(expandedClientIds[client.id]);
+
+                return (
+                  <div key={client.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => onSelectClient(client.id)}
+                          className="text-left text-[15px] font-semibold text-slate-900 hover:text-blue-700 leading-snug cursor-pointer"
+                        >
+                          {client.name}
+                        </button>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {client.taxCycle === 'monthly' ? 'Khai tháng' : 'Khai quý'} ·{' '}
+                          {memberMap.get(client.assigneeId)?.name || 'Chưa giao'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {applicable.length > 0 ? `${doneCount}/${applicable.length}` : '0/0'}
+                        </span>
+                        {overdueCount > 0 && (
+                          <p className="text-xs font-semibold text-red-600 tabular-nums">
+                            {overdueCount} quá hạn
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Quick 7-step Grid */}
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {stepHeaders.map((tpl) => {
+                        const task = cTasks.find((t) => t.stepOrder === tpl.stepOrder);
+                        if (!task) {
+                          return (
+                            <div
+                              key={tpl.stepOrder}
+                              className="rounded-lg border border-slate-100 bg-slate-50 px-2 py-1.5 text-center"
+                            >
+                              <div className="text-[11px] font-semibold text-slate-400">
+                                B{tpl.stepOrder}
+                              </div>
+                              <div className="text-[11px] text-slate-300">—</div>
+                            </div>
+                          );
+                        }
+                        const overdue = isTaskOverdue(task);
+                        return (
+                          <button
+                            key={tpl.stepOrder}
+                            type="button"
+                            onClick={() => onEditTask(task)}
+                            className={`rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                              TASK_STATUS_BG[task.status]
+                            } ${overdue ? 'ring-1 ring-red-400' : ''}`}
+                          >
+                            <div className="text-[11px] font-bold">B{tpl.stepOrder}</div>
+                            <div className="text-[11px] font-medium truncate">
+                              {MATRIX_SHORT_CODE[task.status]}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => toggleClientExpand(client.id)}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center text-xs font-semibold text-blue-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        {isExpanded ? 'Thu gọn' : 'Chi tiết'}
+                      </button>
+                    </div>
+
+                    {isExpanded && cTasks.length > 0 && (
+                      <div className="space-y-2 pt-2 border-t border-slate-100">
+                        {stepHeaders.map((tpl) => {
+                          const task = cTasks.find((t) => t.stepOrder === tpl.stepOrder);
+                          if (!task) return null;
+                          const overdue = isTaskOverdue(task);
+                          return (
+                            <div
+                              key={tpl.stepOrder}
+                              className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => onEditTask(task)}
+                                  className="text-left text-sm font-semibold text-slate-900 hover:text-blue-700 cursor-pointer"
+                                >
+                                  {task.stepOrder}. {task.title}
+                                </button>
+                                <span
+                                  className={`font-mono text-xs tabular-nums shrink-0 ${
+                                    overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {formatDateVN(task.dueDate).slice(0, 5)}
+                                </span>
+                              </div>
+                              {canEdit ? (
+                                <select
+                                  value={task.status}
+                                  onChange={(e) =>
+                                    onQuickStatusChange(task, e.target.value as TaskStatus)
+                                  }
+                                  className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                                >
+                                  {TASK_STATUSES.map((st) => (
+                                    <option key={st} value={st} className="text-slate-900">
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                                  {task.status}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-left text-slate-600">
@@ -357,7 +505,109 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         </div>
       ) : (
         /* KANBAN VIEW */
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5 items-start">
+        <>
+          {/* Mobile Tabbed Single-Column Kanban (< md) */}
+          <div className="md:hidden space-y-3">
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {TASK_STATUSES.map((st) => {
+                const count = periodTasks.filter(
+                  (t) =>
+                    visibleClients.some((c) => c.id === t.clientId) && t.status === st
+                ).length;
+                const active = mobileKanbanTab === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setMobileKanbanTab(st)}
+                    className={`min-h-[40px] shrink-0 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {MATRIX_SHORT_CODE[st]} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2.5">
+              {(() => {
+                const visibleSet = new Set(visibleClients.map((c) => c.id));
+                const mobileItems = periodTasks.filter(
+                  (t) => visibleSet.has(t.clientId) && t.status === mobileKanbanTab
+                );
+                if (mobileItems.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-white px-5 py-10 text-center text-sm text-slate-500">
+                      Không có công việc nào ở trạng thái {mobileKanbanTab}.
+                    </div>
+                  );
+                }
+                return mobileItems.map((task) => {
+                  const client = clientMap.get(task.clientId);
+                  const overdue = isTaskOverdue(task);
+                  return (
+                    <div
+                      key={task.id}
+                      className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onEditTask(task)}
+                        className="text-left w-full cursor-pointer"
+                      >
+                        <p className="text-xs font-medium text-slate-500 truncate">
+                          {client?.name || 'Doanh nghiệp'}
+                        </p>
+                        <p className="mt-0.5 text-[15px] font-semibold text-slate-900 leading-snug">
+                          {task.stepOrder}. {task.title}
+                        </p>
+                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span
+                          className={`font-mono tabular-nums ${
+                            overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+                          }`}
+                        >
+                          Hạn: {formatDateVN(task.dueDate)}
+                        </span>
+                        {task.completedAt && (
+                          <span
+                            className={`font-mono font-medium tabular-nums ${
+                              task.dueDate && task.completedAt > task.dueDate
+                                ? 'text-red-600'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            HT: {formatDateVN(task.completedAt)}
+                          </span>
+                        )}
+                      </div>
+                      {canEdit && (
+                        <select
+                          value={task.status}
+                          onChange={(e) =>
+                            onQuickStatusChange(task, e.target.value as TaskStatus)
+                          }
+                          className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                        >
+                          {TASK_STATUSES.map((st) => (
+                            <option key={st} value={st} className="text-slate-900">
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+
+          <div className="hidden md:grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5 items-start">
           {TASK_STATUSES.map((colStatus) => {
             const items = filteredTasks.filter((t) => t.status === colStatus);
             const isOver = dragOverCol === colStatus;
@@ -499,6 +749,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
             );
           })}
         </div>
+        </>
       )}
     </div>
   );

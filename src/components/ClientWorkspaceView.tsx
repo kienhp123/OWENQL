@@ -149,6 +149,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
   const [tab, setTab] = useState<ClientTab>('schedule');
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  const [mobileKanbanTab, setMobileKanbanTab] = useState<TaskStatus>('Đang thực hiện');
   const canEdit = userRole === 'admin' || (userRole === 'member' && client.status !== 'closed');
   const isAdmin = userRole === 'admin';
   const isMember = userRole === 'member';
@@ -260,7 +261,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
         </div>
 
         {/* Tab Strip */}
-        <div className="mt-6 flex flex-wrap gap-1 border-t border-slate-100 pt-4">
+        <div className="mt-5 flex gap-1.5 overflow-x-auto border-t border-slate-100 pt-4 pb-1">
           {[
             { id: 'schedule', label: `Lịch trình kỳ ${periodKey.slice(5)}/${periodKey.slice(0, 4)}` },
             ...(!isMember
@@ -275,7 +276,7 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id as ClientTab)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`min-h-[40px] sm:min-h-0 shrink-0 rounded-lg px-3.5 py-2 text-sm sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 effectiveTab === item.id
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -312,7 +313,134 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Task Cards (< md) */}
+          <div className="md:hidden">
+            {clientPeriodTasks.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <p className="text-sm text-slate-500">
+                  Chưa khởi tạo công việc cho {formatPeriodLabel(periodKey)}.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {clientPeriodTasks.map((task) => {
+                  const overdue = isTaskOverdue(task);
+                  const isNa = task.status === 'Không áp dụng';
+                  const hint = task.completedAt
+                    ? getActualVsDueLabel(task.completedAt, task.dueDate, true)
+                    : null;
+                  const isLate = Boolean(
+                    task.completedAt && task.dueDate && task.completedAt > task.dueDate
+                  );
+                  return (
+                    <div
+                      key={task.id}
+                      className={`p-4 space-y-3 ${isNa ? 'opacity-65' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onEditTask(task)}
+                          className="text-left text-[15px] font-semibold text-slate-900 hover:text-blue-700 leading-snug cursor-pointer"
+                        >
+                          {task.stepOrder}. {task.title}
+                        </button>
+                        <span
+                          className={`font-mono text-xs tabular-nums shrink-0 ${
+                            overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                          }`}
+                        >
+                          Hạn {formatDateVN(task.dueDate).slice(0, 5)}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>{task.cycleLabel}</span>
+                        {task.notes && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-slate-600">{task.notes}</span>
+                          </>
+                        )}
+                      </div>
+
+                      {task.stepOrder === 2 && overdue && task.status !== 'Hoàn thành' && (
+                        <p className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                          <Flag className="h-3.5 w-3.5 shrink-0" />
+                          Nút thắt đầu vào quá hạn — nên gắn cờ Chờ khách
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                            Ngày hoàn thành thực tế
+                          </label>
+                          {canEdit ? (
+                            <div className="space-y-1">
+                              <input
+                                type="date"
+                                value={task.completedAt || ''}
+                                aria-label={`Ngày hoàn thành thực tế: ${task.title}`}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val && !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+                                  onUpdateCompletedDate(task, val);
+                                }}
+                                className={`h-10 w-full rounded-lg border bg-white px-3 font-mono text-sm tabular-nums focus:border-blue-600 focus:outline-none ${
+                                  isLate
+                                    ? 'border-red-200 text-red-700'
+                                    : task.completedAt
+                                    ? 'border-emerald-200 text-emerald-800'
+                                    : 'border-slate-200 text-slate-600'
+                                }`}
+                              />
+                              {hint && (
+                                <p className={`text-xs font-medium ${hint.cls}`}>{hint.text}</p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="font-mono text-sm text-slate-700">
+                              {task.completedAt ? formatDateVN(task.completedAt) : '—'}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                            Trạng thái
+                          </label>
+                          {canEdit ? (
+                            <select
+                              value={task.status}
+                              onChange={(e) =>
+                                onQuickStatusChange(task, e.target.value as TaskStatus)
+                              }
+                              className={`h-10 w-full rounded-lg border px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none cursor-pointer ${CLIENT_KANBAN_THEME[task.status].select}`}
+                            >
+                              {TASK_STATUSES.map((st) => (
+                                <option key={st} value={st} className="bg-white text-slate-900">
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center rounded-lg border px-3 py-2 text-sm font-semibold ${CLIENT_KANBAN_THEME[task.status].select}`}
+                            >
+                              {task.status}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             {clientPeriodTasks.length === 0 ? (
               <div className="px-5 py-10 text-center">
                 <p className="text-sm text-slate-500">
@@ -516,7 +644,122 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
               })}
             </div>
 
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-5 items-start">
+            {/* Mobile Tabbed Single-Column Kanban (< md) */}
+            <div className="md:hidden space-y-3">
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {TASK_STATUSES.map((st) => {
+                  const theme = CLIENT_KANBAN_THEME[st];
+                  const count = clientPeriodTasks.filter((t) => t.status === st).length;
+                  const active = mobileKanbanTab === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setMobileKanbanTab(st)}
+                      className={`min-h-[40px] shrink-0 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? `${theme.header} border-transparent`
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {theme.short} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2.5">
+                {(() => {
+                  const theme = CLIENT_KANBAN_THEME[mobileKanbanTab];
+                  const colTasks = clientPeriodTasks.filter((t) => t.status === mobileKanbanTab);
+                  if (colTasks.length === 0) {
+                    return (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-sm text-slate-500">
+                        Không có đầu việc ở trạng thái {mobileKanbanTab}.
+                      </div>
+                    );
+                  }
+                  return colTasks.map((task) => {
+                    const overdue = isTaskOverdue(task);
+                    const completedLate = Boolean(
+                      task.completedAt && task.dueDate && task.completedAt > task.dueDate
+                    );
+                    return (
+                      <div
+                        key={task.id}
+                        className={`rounded-xl border bg-white p-4 space-y-2.5 ${
+                          overdue ? 'border-red-400 ring-1 ring-red-200' : theme.card
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onEditTask(task)}
+                          className="text-left w-full cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span
+                              className={`rounded px-2 py-0.5 font-mono text-xs font-semibold ${theme.badge}`}
+                            >
+                              Bước {task.stepOrder}
+                            </span>
+                            {overdue && (
+                              <span className="text-xs font-semibold text-red-700">Trễ hạn</span>
+                            )}
+                          </div>
+                          <p className="text-[15px] font-semibold text-slate-900 leading-snug">
+                            {task.title}
+                          </p>
+                        </button>
+
+                        {(task.status === 'Chờ khách' || task.waitingCustomer) && (
+                          <p className="inline-flex items-center gap-1 text-xs font-medium text-amber-800">
+                            <Flag className="h-3.5 w-3.5 shrink-0" />
+                            Chờ khách gửi chứng từ
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-slate-100">
+                          <span
+                            className={`font-mono tabular-nums ${
+                              overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+                            }`}
+                          >
+                            Hạn: {formatDateVN(task.dueDate)}
+                          </span>
+                          {task.completedAt && (
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                completedLate ? 'text-red-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              HT: {formatDateVN(task.completedAt)}
+                            </span>
+                          )}
+                        </div>
+
+                        {canEdit && (
+                          <select
+                            value={task.status}
+                            onChange={(e) =>
+                              onQuickStatusChange(task, e.target.value as TaskStatus)
+                            }
+                            className={`h-10 w-full rounded-lg border px-3 text-sm font-semibold focus:outline-none cursor-pointer ${theme.select}`}
+                          >
+                            {TASK_STATUSES.map((st) => (
+                              <option key={st} value={st} className="bg-white text-slate-900">
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+
+            <div className="hidden md:grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-5 items-start">
               {TASK_STATUSES.map((colStatus) => {
                 const theme = CLIENT_KANBAN_THEME[colStatus];
                 const colTasks = clientPeriodTasks.filter((t) => t.status === colStatus);
@@ -695,7 +938,57 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
               </button>
             )}
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Contracts Cards (< md) */}
+          <div className="md:hidden">
+            {clientContracts.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-slate-500">
+                Doanh nghiệp chưa có hợp đồng dịch vụ nào.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {clientContracts.map((ct) => (
+                  <div
+                    key={ct.id}
+                    onClick={() => canEdit && onEditContract(ct)}
+                    className={`p-4 space-y-2 ${canEdit ? 'active:bg-slate-50 cursor-pointer' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-xs font-semibold text-slate-500">
+                          {ct.contractNo}
+                        </span>
+                        <h3 className="text-[15px] font-semibold text-slate-900 mt-0.5">
+                          {ct.title}
+                        </h3>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          ct.status === 'expired'
+                            ? 'text-red-600'
+                            : ct.status === 'expiring'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {CONTRACT_STATUS_LABELS[ct.status]}
+                      </span>
+                    </div>
+                    {ct.notes && <p className="text-xs text-slate-500">{ct.notes}</p>}
+                    <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        {formatDateVN(ct.startDate)} – {formatDateVN(ct.endDate)}
+                      </span>
+                      <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatVND(ct.serviceFee)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             {clientContracts.length === 0 ? (
               <p className="px-5 py-10 text-center text-sm text-slate-500">
                 Doanh nghiệp chưa có hợp đồng dịch vụ nào.
@@ -769,7 +1062,54 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
               </button>
             )}
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Invoices Cards (< md) */}
+          <div className="md:hidden">
+            {clientInvoices.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-slate-500">
+                Chưa phát hành hóa đơn nào cho doanh nghiệp này.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {clientInvoices.map((inv) => (
+                  <div
+                    key={inv.id}
+                    onClick={() => canEdit && onEditInvoice(inv)}
+                    className={`p-4 space-y-2 ${canEdit ? 'active:bg-slate-50 cursor-pointer' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-[15px] font-semibold text-slate-900">
+                          {inv.invoiceNo}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Kỳ <span className="font-mono">{inv.periodKey}</span> · Hạn TT{' '}
+                          <span className="font-mono tabular-nums">{formatDateVN(inv.dueDate)}</span>
+                        </p>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          inv.status === 'paid'
+                            ? 'text-emerald-700'
+                            : inv.status === 'overdue'
+                            ? 'text-red-600'
+                            : inv.status === 'issued'
+                            ? 'text-blue-700'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {INVOICE_STATUS_LABELS[inv.status]}
+                      </span>
+                    </div>
+                    <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums text-right">
+                      {formatVND(inv.totalAmount)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             {clientInvoices.length === 0 ? (
               <p className="px-5 py-10 text-center text-sm text-slate-500">
                 Chưa phát hành hóa đơn nào cho doanh nghiệp này.
@@ -851,7 +1191,70 @@ export const ClientWorkspaceView: React.FC<ClientWorkspaceViewProps> = ({
               </button>
             )}
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Taxes Cards (< md) */}
+          <div className="md:hidden">
+            {clientTaxes.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-slate-500">
+                Chưa có bản ghi thuế GTGT, TNCN, TNDN nào cho doanh nghiệp này.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {clientTaxes.map((tx) => {
+                  const { remaining } = computeTaxTotals(tx);
+                  return (
+                    <div
+                      key={tx.id}
+                      onClick={() => canEdit && onAddOrEditTax(client.id, tx)}
+                      className={`p-4 space-y-2.5 ${canEdit ? 'active:bg-slate-50 cursor-pointer' : ''}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-[15px] font-semibold text-slate-900">
+                            {tx.periodKey}
+                          </span>
+                          <span className="ml-2 text-xs text-slate-500">
+                            {tx.periodType === 'quarter' ? 'Theo quý' : 'Theo tháng'}
+                          </span>
+                        </div>
+                        <span
+                          className={`font-mono text-sm font-semibold tabular-nums ${
+                            remaining > 0 ? 'text-red-600' : remaining < 0 ? 'text-blue-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {remaining > 0 ? `Còn ${formatVND(remaining)}` : remaining < 0 ? `Dư ${formatVND(Math.abs(remaining))}` : 'Đã nộp đủ'}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-600">GTGT</span>
+                          <span className="font-mono tabular-nums text-slate-900">
+                            Tạm {formatVND(tx.vatEstimated)} ·{' '}
+                            <span className="text-emerald-700">Đã {formatVND(tx.vatPaid)}</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-600">TNCN</span>
+                          <span className="font-mono tabular-nums text-slate-900">
+                            Tạm {formatVND(tx.pitEstimated)} ·{' '}
+                            <span className="text-emerald-700">Đã {formatVND(tx.pitPaid)}</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-600">TNDN</span>
+                          <span className="font-mono tabular-nums text-slate-900">
+                            Tạm {formatVND(tx.citEstimated)} ·{' '}
+                            <span className="text-emerald-700">Đã {formatVND(tx.citPaid)}</span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             {clientTaxes.length === 0 ? (
               <p className="px-5 py-10 text-center text-sm text-slate-500">
                 Chưa có bản ghi thuế GTGT, TNCN, TNDN nào cho doanh nghiệp này.

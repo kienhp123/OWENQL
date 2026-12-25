@@ -207,6 +207,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  const [mobileKanbanTab, setMobileKanbanTab] = useState<TaskStatus>('Đang thực hiện');
 
   useEffect(() => {
     setFocus(currentPlan?.focus || '');
@@ -602,6 +603,133 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
     );
   };
 
+  const renderMobileTaskCard = (task: AccountingTask, showDueHint = false) => {
+    const client = clientMap.get(task.clientId);
+    const overdue = isTaskOverdue(task, today);
+    const diff = daysUntil(task.dueDate, today);
+    const hint = task.completedAt
+      ? getActualVsDueLabel(task.completedAt, task.dueDate, true)
+      : null;
+    const isLate = Boolean(
+      task.completedAt && task.dueDate && task.completedAt > task.dueDate
+    );
+
+    return (
+      <div key={task.id} className="p-4 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onEditTask(task)}
+              className="text-left text-[15px] font-semibold text-slate-900 hover:text-blue-700 leading-snug cursor-pointer"
+            >
+              {task.stepOrder}. {task.title}
+            </button>
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+              <button
+                type="button"
+                onClick={() => onSelectClient(task.clientId)}
+                className="font-medium text-slate-700 hover:text-blue-700 hover:underline cursor-pointer text-left"
+              >
+                {client?.name || 'Doanh nghiệp'}
+              </button>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{task.periodKey}</span>
+              {showDueHint && diff !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={
+                      diff < 0
+                        ? 'font-semibold text-red-600'
+                        : diff === 0
+                        ? 'font-semibold text-blue-700'
+                        : 'font-medium text-amber-700'
+                    }
+                  >
+                    {diff < 0
+                      ? `Trễ ${Math.abs(diff)} ngày`
+                      : diff === 0
+                      ? 'Hạn hôm nay'
+                      : `Còn ${diff} ngày`}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+          <span
+            className={`font-mono text-xs tabular-nums shrink-0 ${
+              overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+            }`}
+          >
+            Hạn {formatDateVN(task.dueDate).slice(0, 5)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500 mb-1">
+              Hoàn thành thực tế
+            </label>
+            {canEditTasks ? (
+              <div className="space-y-1">
+                <input
+                  type="date"
+                  value={task.completedAt || ''}
+                  aria-label={`Ngày hoàn thành thực tế: ${task.title}`}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val && !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+                    onUpdateCompletedDate(task, val);
+                  }}
+                  className={`h-10 w-full rounded-lg border bg-white px-3 font-mono text-sm tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isLate
+                      ? 'border-red-200 text-red-700'
+                      : task.completedAt
+                      ? 'border-emerald-200 text-emerald-800'
+                      : 'border-slate-200 text-slate-600'
+                  }`}
+                />
+                {hint && <p className={`text-xs font-medium ${hint.cls}`}>{hint.text}</p>}
+              </div>
+            ) : (
+              <p
+                className={`font-mono text-sm tabular-nums ${
+                  isLate ? 'font-semibold text-red-600' : 'text-slate-700'
+                }`}
+              >
+                {task.completedAt ? formatDateVN(task.completedAt) : '—'}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500 mb-1">
+              Trạng thái
+            </label>
+            {canEditTasks ? (
+              <select
+                value={task.status}
+                onChange={(e) => onQuickStatusChange(task, e.target.value as TaskStatus)}
+                className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+              >
+                {TASK_STATUSES.map((st) => (
+                  <option key={st} value={st} className="text-slate-900">
+                    {st}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className={`inline-block py-2 text-sm font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                {task.status}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -622,7 +750,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
             <select
               value={activeMember?.id || ''}
               onChange={(e) => setSelectedMemberId(e.target.value)}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="h-10 sm:h-9 w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 text-sm sm:text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -636,7 +764,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               value={clientFilter}
               onChange={(e) => setClientFilter(e.target.value)}
               aria-label="Lọc theo doanh nghiệp"
-              className="h-9 max-w-[220px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="h-10 sm:h-9 w-full sm:w-auto sm:max-w-[220px] rounded-lg border border-slate-200 bg-white px-3 text-sm sm:text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               <option value="all">Tất cả DN phụ trách ({myClients.length})</option>
               {myClients.map((c) => (
@@ -647,11 +775,11 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
             </select>
           )}
           <PeriodSelector periodKey={periodKey} onChange={onChangePeriod} label="Kỳ" />
-          <div className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white">
+          <div className="inline-flex h-10 sm:h-9 items-center rounded-lg border border-slate-200 bg-white">
             <button
               type="button"
               onClick={() => onChangeWeek(shiftISOWeek(weekKey, -1))}
-              className="flex h-full w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-l-lg cursor-pointer"
+              className="flex h-full w-9 sm:w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-l-lg cursor-pointer"
               aria-label="Tuần trước"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -662,7 +790,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeWeek(shiftISOWeek(weekKey, 1))}
-              className="flex h-full w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-r-lg cursor-pointer"
+              className="flex h-full w-9 sm:w-8 items-center justify-center text-slate-500 hover:bg-slate-50 rounded-r-lg cursor-pointer"
               aria-label="Tuần sau"
             >
               <ChevronRight className="h-4 w-4" />
@@ -672,7 +800,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeWeek(getCurrentISOWeek())}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              className="h-10 sm:h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
               Tuần này
             </button>
@@ -877,7 +1005,55 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
             </span>
           </div>
 
-          <div className="overflow-x-auto pb-1">
+          {/* Mobile 2-col Milestone Grid (< md) */}
+          <div className="grid grid-cols-2 gap-2.5 md:hidden">
+            {milestones.map((ms, idx) => {
+              const isTodayBand = idx === todayMilestoneIdx;
+              const allDone = ms.total > 0 && ms.done === ms.total;
+              const hasOverdue = ms.overdue > 0;
+              const remaining = ms.total - ms.done;
+              const borderCls = isTodayBand
+                ? 'border-blue-300 bg-blue-50/40'
+                : hasOverdue
+                ? 'border-red-200 bg-red-50/30'
+                : allDone
+                ? 'border-emerald-200 bg-emerald-50/30'
+                : 'border-slate-200 bg-slate-50/40';
+              return (
+                <div key={ms.key} className={`rounded-lg border p-3 space-y-1 ${borderCls}`}>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                      {ms.dueLabel}
+                    </span>
+                    <span className="font-mono text-[11px] font-medium text-slate-500">
+                      B{ms.steps.join('·')}
+                    </span>
+                  </div>
+                  <p className="text-xs font-medium text-slate-700 leading-snug">{ms.label}</p>
+                  <p
+                    className={`text-xs font-semibold tabular-nums ${
+                      ms.total === 0
+                        ? 'text-slate-400'
+                        : allDone
+                        ? 'text-emerald-700'
+                        : hasOverdue
+                        ? 'text-red-600'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {ms.total === 0
+                      ? 'K.ÁD / trống'
+                      : allDone
+                      ? `Xong ${ms.done}/${ms.total}`
+                      : `Còn ${remaining}/${ms.total}`}
+                    {isTodayBand ? ' · Mốc tới' : ''}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto pb-1">
             <div className="min-w-[540px] relative">
               <div
                 className="absolute top-[11px] left-[8%] right-[8%] h-0.5 bg-slate-200"
@@ -991,7 +1167,10 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               {weekDueOpenTasks.length} đến hạn tuần ({formatDateVN(weekStart).slice(0, 5)}–{formatDateVN(weekEnd).slice(0, 5)})
             </span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {weekAlertTasks.map((task) => renderMobileTaskCard(task, true))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
@@ -1034,7 +1213,138 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Company Progress Cards (< md) */}
+        <div className="md:hidden">
+          {visibleClients.length === 0 ? (
+            <p className="px-5 py-8 text-center text-sm text-slate-500">
+              Chưa có doanh nghiệp nào được phân công cho nhân sự này.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {visibleClients.map((client) => {
+                const rowTasks = tasksByClientPeriod.get(`${client.id}__${periodKey}`) || [];
+                const applicable = rowTasks.filter((t) => t.status !== 'Không áp dụng');
+                const done = applicable.filter((t) => t.status === 'Hoàn thành').length;
+                const taxRec = taxByClientPeriod.get(client.id);
+                const taxTotals = taxRec ? computeTaxTotals(taxRec) : null;
+
+                return (
+                  <div key={client.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => onSelectClient(client.id)}
+                          className="text-left text-[15px] font-semibold text-slate-900 hover:text-blue-700 leading-snug cursor-pointer"
+                        >
+                          {client.name}
+                        </button>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                          <span>{client.taxCycle === 'monthly' ? 'Khai tháng' : 'Khai quý'}</span>
+                          {client.contactPhone && (
+                            <a
+                              href={`tel:${client.contactPhone}`}
+                              className="inline-flex items-center gap-1 font-medium text-blue-700"
+                            >
+                              <Phone className="h-3 w-3 shrink-0" />
+                              {[client.contactName, client.contactPhone].filter(Boolean).join(' ')}
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {applicable.length > 0 ? `${done}/${applicable.length}` : '—'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {orderedSteps.map((tpl) => {
+                        const task = rowTasks.find((t) => t.stepOrder === tpl.stepOrder);
+                        if (!task) {
+                          return (
+                            <div
+                              key={tpl.stepOrder}
+                              className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2 text-xs text-slate-400"
+                            >
+                              B{tpl.stepOrder}. {tpl.title}: —
+                            </div>
+                          );
+                        }
+                        const overdue = isTaskOverdue(task, today);
+                        return (
+                          <div
+                            key={tpl.stepOrder}
+                            className={`rounded-lg border p-2 space-y-1 ${
+                              overdue ? 'border-red-300 bg-red-50/30' : 'border-slate-200 bg-slate-50/40'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onEditTask(task)}
+                              className="block w-full text-left text-xs font-medium text-slate-800 truncate cursor-pointer"
+                            >
+                              B{tpl.stepOrder}. {tpl.title}
+                            </button>
+                            {canEditTasks ? (
+                              <select
+                                value={task.status}
+                                onChange={(e) =>
+                                  onQuickStatusChange(task, e.target.value as TaskStatus)
+                                }
+                                className={`h-9 w-full rounded border px-2 text-xs font-semibold focus:border-blue-600 focus:outline-none ${MATRIX_CELL_BG[task.status]}`}
+                              >
+                                {TASK_STATUSES.map((st) => (
+                                  <option key={st} value={st} className="text-slate-900 bg-white">
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span
+                                className={`inline-block rounded border px-2 py-1 text-xs font-semibold ${MATRIX_CELL_BG[task.status]}`}
+                              >
+                                {task.status}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {/* Step 8 Tax Box */}
+                      <button
+                        type="button"
+                        onClick={() => onAddOrEditTax(client.id, taxRec)}
+                        disabled={!taxRec && !canEditTasks}
+                        className="rounded-lg border border-slate-200 bg-white p-2 text-left flex flex-col justify-between cursor-pointer hover:bg-slate-50"
+                      >
+                        <span className="text-xs font-medium text-slate-600">B8. Thuế kỳ T</span>
+                        {taxRec && taxTotals ? (
+                          <span
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              taxTotals.remaining > 0 ? 'text-red-600' : 'text-emerald-700'
+                            }`}
+                          >
+                            {taxTotals.remaining > 0
+                              ? `Còn ${formatVNDCompact(taxTotals.remaining)}`
+                              : 'Đã nộp đủ'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+                            <Landmark className="h-3 w-3 shrink-0" />
+                            Chưa nhập
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           {visibleClients.length === 0 ? (
             <p className="px-5 py-8 text-center text-sm text-slate-500">
               Chưa có doanh nghiệp nào được phân công cho nhân sự này.
@@ -1210,7 +1520,16 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               Việc đang thực hiện
             </span>
           </div>
-          <div className="overflow-x-auto flex-1">
+          <div className="md:hidden divide-y divide-slate-100 flex-1">
+            {inProgressTasks.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                Chưa có đầu việc nào ở trạng thái Đang thực hiện.
+              </p>
+            ) : (
+              inProgressTasks.map((task) => renderMobileTaskCard(task, true))
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto flex-1">
             {inProgressTasks.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-slate-500">
                 Chưa có đầu việc nào ở trạng thái Đang thực hiện.
@@ -1245,7 +1564,16 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               Sau {formatDateVN(weekEnd)}
             </span>
           </div>
-          <div className="overflow-x-auto flex-1">
+          <div className="md:hidden divide-y divide-slate-100 flex-1">
+            {upcomingTasks.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                Chưa có công việc nào sắp đến hạn sau tuần này.
+              </p>
+            ) : (
+              upcomingTasks.slice(0, 12).map((task) => renderMobileTaskCard(task))
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto flex-1">
             {upcomingTasks.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-slate-500">
                 Chưa có công việc nào sắp đến hạn sau tuần này.
@@ -1286,7 +1614,111 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-5 items-start">
+        {/* Mobile Tabbed Single-Column Kanban (< md) */}
+        <div className="md:hidden space-y-3">
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {TASK_STATUSES.map((st) => {
+              const count = myTasks.filter((t) => t.status === st).length;
+              const active = mobileKanbanTab === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setMobileKanbanTab(st)}
+                  className={`min-h-[40px] shrink-0 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {KANBAN_SHORT[st]} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2.5">
+            {(() => {
+              const colTasks = myTasks.filter((t) => t.status === mobileKanbanTab);
+              if (colTasks.length === 0) {
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-white px-5 py-8 text-center text-sm text-slate-500">
+                    Không có đầu việc ở trạng thái {mobileKanbanTab}.
+                  </div>
+                );
+              }
+              return colTasks.map((task) => {
+                const client = clientMap.get(task.clientId);
+                const overdue = isTaskOverdue(task, today);
+                const completedLate =
+                  task.status === 'Hoàn thành' &&
+                  Boolean(task.completedAt) &&
+                  Boolean(task.dueDate) &&
+                  task.completedAt > task.dueDate;
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onEditTask(task)}
+                      className="text-left w-full cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500 truncate">
+                        {client?.name || 'Doanh nghiệp'} · {task.periodKey}
+                      </p>
+                      <p className="mt-0.5 text-[15px] font-semibold text-slate-900 leading-snug">
+                        {task.stepOrder}. {task.title}
+                      </p>
+                    </button>
+                    {(task.status === 'Chờ khách' || task.waitingCustomer) && (
+                      <p className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                        <Flag className="h-3.5 w-3.5 shrink-0" />
+                        Chờ khách gửi chứng từ
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-slate-100">
+                      <span
+                        className={`font-mono tabular-nums ${
+                          overdue ? 'font-semibold text-red-600' : 'text-slate-600'
+                        }`}
+                      >
+                        Hạn: {formatDateVN(task.dueDate)}
+                      </span>
+                      {task.completedAt && (
+                        <span
+                          className={`font-mono font-medium tabular-nums ${
+                            completedLate ? 'text-red-600' : 'text-emerald-700'
+                          }`}
+                        >
+                          HT: {formatDateVN(task.completedAt)}
+                        </span>
+                      )}
+                    </div>
+                    {canEditTasks && (
+                      <select
+                        value={task.status}
+                        onChange={(e) =>
+                          onQuickStatusChange(task, e.target.value as TaskStatus)
+                        }
+                        className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                      >
+                        {TASK_STATUSES.map((st) => (
+                          <option key={st} value={st} className="text-slate-900">
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                );
+              });
+            })()}
+          </div>
+        </div>
+
+        <div className="hidden md:grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-5 items-start">
           {TASK_STATUSES.map((colStatus) => {
             const colTasks = myTasks.filter((t) => t.status === colStatus);
             const isOver = dragOverCol === colStatus;

@@ -163,131 +163,223 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         </div>
       </div>
 
-      {/* Table */}
+      {/* List / Table */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
-                <th className="py-3 pl-5 pr-3">Doanh nghiệp / MST</th>
-                <th className="py-3 px-3 whitespace-nowrap">Kỳ khai thuế</th>
-                <th className="py-3 px-3 whitespace-nowrap">Phụ trách</th>
-                {showContracts && <th className="py-3 px-3 whitespace-nowrap">Hợp đồng</th>}
-                <th className="py-3 px-3 text-right whitespace-nowrap">Tiến độ T</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">Thuế còn nộp</th>
-                <th className="py-3 pl-3 pr-5 whitespace-nowrap">Trạng thái</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={showContracts ? 7 : 6} className="px-5 py-10 text-center text-sm text-slate-500">
-                    Không tìm thấy doanh nghiệp phù hợp.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((client) => {
-                  const member = memberMap.get(client.assigneeId);
-                  const cTasks = tasks.filter(
-                    (t) =>
-                      t.clientId === client.id &&
-                      t.periodKey === periodKey &&
-                      t.status !== 'Không áp dụng'
-                  );
-                  const done = cTasks.filter((t) => t.status === 'Hoàn thành').length;
-                  const wait = cTasks.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer).length;
-                  const latestContract = contracts.find((ct) => ct.clientId === client.id);
-                  const taxRec = taxRecords.find(
-                    (r) => r.clientId === client.id && r.periodKey === periodKey
-                  );
-                  const remainingTax = taxRec ? computeTaxTotals(taxRec).remaining : null;
+        {filtered.length === 0 ? (
+          <p className="px-5 py-10 text-center text-sm text-slate-500">
+            Không tìm thấy doanh nghiệp phù hợp.
+          </p>
+        ) : (
+          <>
+            {/* Mobile Card List */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filtered.map((client) => {
+                const member = memberMap.get(client.assigneeId);
+                const cTasks = tasks.filter(
+                  (t) =>
+                    t.clientId === client.id &&
+                    t.periodKey === periodKey &&
+                    t.status !== 'Không áp dụng'
+                );
+                const done = cTasks.filter((t) => t.status === 'Hoàn thành').length;
+                const wait = cTasks.filter(
+                  (t) => t.status === 'Chờ khách' || t.waitingCustomer
+                ).length;
+                const latestContract = contracts.find((ct) => ct.clientId === client.id);
+                const taxRec = taxRecords.find(
+                  (r) => r.clientId === client.id && r.periodKey === periodKey
+                );
+                const remainingTax = taxRec ? computeTaxTotals(taxRec).remaining : null;
 
-                  return (
-                    <tr
-                      key={client.id}
-                      onClick={() => onSelectClient(client.id)}
-                      className="hover:bg-slate-50 transition-colors cursor-pointer"
-                    >
-                      <td className="py-3.5 pl-5 pr-3">
-                        <div className="font-semibold text-slate-900">{client.name}</div>
-                        <div className="mt-0.5 text-xs text-slate-500 font-mono tabular-nums">
+                return (
+                  <button
+                    key={client.id}
+                    type="button"
+                    onClick={() => onSelectClient(client.id)}
+                    className="w-full p-4 text-left hover:bg-slate-50 active:bg-slate-100/70 transition-colors cursor-pointer space-y-2.5 block"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[15px] font-semibold text-slate-900 leading-snug">
+                          {client.name}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500 font-mono tabular-nums">
                           {client.code ? `${client.code} · ` : ''}MST {client.taxCode}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-3 text-xs text-slate-700 whitespace-nowrap">
-                        {client.taxCycle === 'monthly' ? 'Hàng tháng' : 'Theo quý'}
-                      </td>
-                      <td className="py-3.5 px-3 text-xs text-slate-700 whitespace-nowrap">
-                        {member?.name || '—'}
-                      </td>
+                        </p>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          client.status === 'active'
+                            ? 'text-emerald-700'
+                            : client.status === 'paused'
+                            ? 'text-amber-700'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {CLIENT_STATUS_LABELS[client.status]}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-slate-50 p-3 text-xs">
+                      <div>
+                        <span className="text-slate-500">Khai thuế · Phụ trách</span>
+                        <p className="mt-0.5 font-medium text-slate-800 truncate">
+                          {client.taxCycle === 'monthly' ? 'Tháng' : 'Quý'} · {member?.name || 'Chưa giao'}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-slate-500">Tiến độ T</span>
+                        <p className="mt-0.5 font-mono font-semibold text-slate-900 tabular-nums">
+                          {cTasks.length > 0 ? `${done}/${cTasks.length}` : 'Chưa tạo'}
+                          {wait > 0 ? ` (${wait} chờ)` : ''}
+                        </p>
+                      </div>
                       {showContracts && (
-                        <td className="py-3.5 px-3 text-xs whitespace-nowrap">
-                          {latestContract ? (
-                            <div>
-                              <span className="font-mono text-slate-700">{latestContract.contractNo}</span>
-                              <span className="text-slate-400"> · </span>
-                              <span
-                                className={
-                                  latestContract.status === 'expired'
-                                    ? 'text-red-600 font-medium'
-                                    : latestContract.status === 'expiring'
-                                    ? 'text-amber-700 font-medium'
-                                    : 'text-emerald-700'
-                                }
-                              >
-                                {CONTRACT_STATUS_LABELS[latestContract.status]}
-                              </span>
-                            </div>
+                        <div>
+                          <span className="text-slate-500">Hợp đồng</span>
+                          <p className="mt-0.5 font-mono text-slate-800 truncate">
+                            {latestContract
+                              ? `${latestContract.contractNo} · ${CONTRACT_STATUS_LABELS[latestContract.status]}`
+                              : 'Chưa có HĐ'}
+                          </p>
+                        </div>
+                      )}
+                      <div className={showContracts ? 'text-right' : 'col-span-2 flex items-center justify-between'}>
+                        <span className="text-slate-500">Thuế còn nộp</span>
+                        <p className="mt-0.5 font-mono font-semibold tabular-nums">
+                          {remainingTax === null ? (
+                            <span className="text-slate-400">—</span>
+                          ) : remainingTax > 0 ? (
+                            <span className="text-red-600">{formatVND(remainingTax)}</span>
                           ) : (
-                            <span className="text-slate-400">Chưa có HĐ</span>
+                            <span className="text-emerald-700">Đã đủ</span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-xs font-medium text-slate-500">
+                    <th className="py-3 pl-5 pr-3">Doanh nghiệp / MST</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Kỳ khai thuế</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Phụ trách</th>
+                    {showContracts && <th className="py-3 px-3 whitespace-nowrap">Hợp đồng</th>}
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Tiến độ T</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Thuế còn nộp</th>
+                    <th className="py-3 pl-3 pr-5 whitespace-nowrap">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.map((client) => {
+                    const member = memberMap.get(client.assigneeId);
+                    const cTasks = tasks.filter(
+                      (t) =>
+                        t.clientId === client.id &&
+                        t.periodKey === periodKey &&
+                        t.status !== 'Không áp dụng'
+                    );
+                    const done = cTasks.filter((t) => t.status === 'Hoàn thành').length;
+                    const wait = cTasks.filter((t) => t.status === 'Chờ khách' || t.waitingCustomer).length;
+                    const latestContract = contracts.find((ct) => ct.clientId === client.id);
+                    const taxRec = taxRecords.find(
+                      (r) => r.clientId === client.id && r.periodKey === periodKey
+                    );
+                    const remainingTax = taxRec ? computeTaxTotals(taxRec).remaining : null;
+
+                    return (
+                      <tr
+                        key={client.id}
+                        onClick={() => onSelectClient(client.id)}
+                        className="hover:bg-slate-50 transition-colors cursor-pointer"
+                      >
+                        <td className="py-3.5 pl-5 pr-3">
+                          <div className="font-semibold text-slate-900">{client.name}</div>
+                          <div className="mt-0.5 text-xs text-slate-500 font-mono tabular-nums">
+                            {client.code ? `${client.code} · ` : ''}MST {client.taxCode}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-slate-700 whitespace-nowrap">
+                          {client.taxCycle === 'monthly' ? 'Hàng tháng' : 'Theo quý'}
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-slate-700 whitespace-nowrap">
+                          {member?.name || '—'}
+                        </td>
+                        {showContracts && (
+                          <td className="py-3.5 px-3 text-xs whitespace-nowrap">
+                            {latestContract ? (
+                              <div>
+                                <span className="font-mono text-slate-700">{latestContract.contractNo}</span>
+                                <span className="text-slate-400"> · </span>
+                                <span
+                                  className={
+                                    latestContract.status === 'expired'
+                                      ? 'text-red-600 font-medium'
+                                      : latestContract.status === 'expiring'
+                                      ? 'text-amber-700 font-medium'
+                                      : 'text-emerald-700'
+                                  }
+                                >
+                                  {CONTRACT_STATUS_LABELS[latestContract.status]}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Chưa có HĐ</span>
+                            )}
+                          </td>
+                        )}
+                        <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          {cTasks.length > 0 ? (
+                            <span className="text-slate-800">
+                              {done}/{cTasks.length}
+                              {wait > 0 && (
+                                <span className="ml-1.5 text-amber-700 font-semibold">
+                                  ({wait} chờ)
+                                </span>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Chưa tạo</span>
                           )}
                         </td>
-                      )}
-                      <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        {cTasks.length > 0 ? (
-                          <span className="text-slate-800">
-                            {done}/{cTasks.length}
-                            {wait > 0 && (
-                              <span className="ml-1.5 text-amber-700 font-semibold">
-                                ({wait} chờ)
-                              </span>
-                            )}
+                        <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          {remainingTax === null ? (
+                            <span className="text-slate-400">—</span>
+                          ) : remainingTax > 0 ? (
+                            <span className="font-semibold text-red-600">
+                              {formatVND(remainingTax)}
+                            </span>
+                          ) : (
+                            <span className="text-emerald-700 font-medium">Đã đủ</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 pl-3 pr-5 text-xs font-medium whitespace-nowrap">
+                          <span
+                            className={
+                              client.status === 'active'
+                                ? 'text-emerald-700'
+                                : client.status === 'paused'
+                                ? 'text-amber-700'
+                                : 'text-slate-400'
+                            }
+                          >
+                            {CLIENT_STATUS_LABELS[client.status]}
                           </span>
-                        ) : (
-                          <span className="text-slate-400">Chưa tạo</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        {remainingTax === null ? (
-                          <span className="text-slate-400">—</span>
-                        ) : remainingTax > 0 ? (
-                          <span className="font-semibold text-red-600">
-                            {formatVND(remainingTax)}
-                          </span>
-                        ) : (
-                          <span className="text-emerald-700 font-medium">Đã đủ</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 pl-3 pr-5 text-xs font-medium whitespace-nowrap">
-                        <span
-                          className={
-                            client.status === 'active'
-                              ? 'text-emerald-700'
-                              : client.status === 'paused'
-                              ? 'text-amber-700'
-                              : 'text-slate-400'
-                          }
-                        >
-                          {CLIENT_STATUS_LABELS[client.status]}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

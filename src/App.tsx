@@ -78,6 +78,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { DashboardView } from './components/DashboardView';
 import { ClientsView } from './components/ClientsView';
 import { ClientWorkspaceView } from './components/ClientWorkspaceView';
@@ -678,7 +679,7 @@ function AppShell() {
           onPrimaryAction={handlePrimaryAction}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-3.5 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 max-w-[1440px] w-full mx-auto">
           {activeSection === 'overview' && !isMember && (
             <DashboardView
               periodKey={periodKey}
@@ -911,6 +912,15 @@ function AppShell() {
           )}
         </main>
       </div>
+
+      <MobileBottomNav
+        userRole={currentUser.role}
+        activeSection={activeSection}
+        selectedClient={selectedClient}
+        onNavigate={handleNavigate}
+        onPrimaryAction={handlePrimaryAction}
+        onOpenMenu={() => setMobileMenuOpen(true)}
+      />
 
       {/* Modals */}
       {clientModal.open && (isAdmin || Boolean(clientModal.editing)) && (

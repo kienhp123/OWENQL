@@ -184,14 +184,14 @@ export const BillingView: React.FC<BillingViewProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={tab === 'contracts' ? 'Tìm số hợp đồng, công ty...' : 'Tìm số hóa đơn, kỳ, công ty...'}
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
+            className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
           />
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-1 self-start">
           <button
             type="button"
             onClick={() => setTab('contracts')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+            className={`rounded-md px-3.5 py-2 sm:py-1.5 text-sm sm:text-xs font-medium cursor-pointer whitespace-nowrap ${
               tab === 'contracts'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -202,7 +202,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
           <button
             type="button"
             onClick={() => setTab('invoices')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+            className={`rounded-md px-3.5 py-2 sm:py-1.5 text-sm sm:text-xs font-medium cursor-pointer whitespace-nowrap ${
               tab === 'invoices'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -213,9 +213,107 @@ export const BillingView: React.FC<BillingViewProps> = ({
         </div>
       </div>
 
-      {/* Table */}
+      {/* Table & Mobile Cards */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Cards (< md) */}
+        <div className="md:hidden">
+          {tab === 'contracts' ? (
+            filteredContracts.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-slate-500">
+                Chưa có hợp đồng phù hợp.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredContracts.map((ct) => (
+                  <div
+                    key={ct.id}
+                    onClick={() => canEdit && onEditContract(ct)}
+                    className={`p-4 space-y-2 ${canEdit ? 'active:bg-slate-50 cursor-pointer' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-mono text-xs font-semibold text-slate-500">
+                          {ct.contractNo}
+                        </p>
+                        <h3 className="text-[15px] font-semibold text-slate-900 mt-0.5 leading-snug">
+                          {clientMap.get(ct.clientId)?.name || '—'}
+                        </h3>
+                        <p className="text-xs text-slate-600 mt-0.5">{ct.title}</p>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          ct.status === 'expired'
+                            ? 'text-red-600'
+                            : ct.status === 'expiring'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {CONTRACT_STATUS_LABELS[ct.status]}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        {formatDateVN(ct.startDate)} – {formatDateVN(ct.endDate)}
+                      </span>
+                      <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatVND(ct.serviceFee)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : filteredInvoices.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-slate-500">
+              Chưa có hóa đơn phù hợp.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredInvoices.map((inv) => (
+                <div
+                  key={inv.id}
+                  onClick={() => canEdit && onEditInvoice(inv)}
+                  className={`p-4 space-y-2 ${canEdit ? 'active:bg-slate-50 cursor-pointer' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-xs font-semibold text-slate-500">
+                        {inv.invoiceNo} · Kỳ {inv.periodKey}
+                      </p>
+                      <h3 className="text-[15px] font-semibold text-slate-900 mt-0.5 leading-snug">
+                        {clientMap.get(inv.clientId)?.name || '—'}
+                      </h3>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold shrink-0 ${
+                        inv.status === 'paid'
+                          ? 'text-emerald-700'
+                          : inv.status === 'overdue'
+                          ? 'text-red-600'
+                          : inv.status === 'issued'
+                          ? 'text-blue-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {INVOICE_STATUS_LABELS[inv.status]}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                    <span className="font-mono text-slate-500 tabular-nums">
+                      Hạn TT: {formatDateVN(inv.dueDate)}
+                    </span>
+                    <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                      {formatVND(inv.totalAmount)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           {tab === 'contracts' ? (
             <table className="w-full text-sm">
               <thead>
