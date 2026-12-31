@@ -4,11 +4,12 @@ import {
   ClientCompany,
   Member,
   PersonalTelegramPrefs,
+  Priority,
   TaskStatus,
   TelegramSettings,
   WeeklyPlan,
 } from '../types';
-import { formatDateVN, getISOWeekStartDate, pad2 } from '../utils/accounting';
+import { formatDateVN, getISOWeekStartDate, getTodayStr, pad2 } from '../utils/accounting';
 import {
   buildPersonalPlanPdfDoc,
   buildWeeklyPlanPdfHtml,
@@ -1338,6 +1339,68 @@ export function dispatchBulkPeriodTasksNotification(
   if (messages.length > 0) {
     void postToTelegramRelay(settings.webhookUrl, settings.webhookSecret, messages).catch(() => {});
   }
+}
+
+export async function sendTaskReminderToAssignee(params: {
+  settings: TelegramSettings | null;
+  actor: AuthUser;
+  assignee: Member | null;
+  clientName: string;
+  clientTaxCode?: string;
+  periodKey: string;
+  stepOrder: number;
+  taskTitle: string;
+  dueDate?: string;
+  status: TaskStatus;
+  priority: Priority;
+  waitingCustomer?: boolean;
+  notes?: string;
+}): Promise<void> {
+  const cleanUrl = (params.settings?.webhookUrl || '').trim();
+  if (!params.settings?.enabled || !/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+    throw new Error(
+      'Chưa bật hoặc chưa cấu hình Webhook Telegram hợp lệ trong mục Tài khoản.'
+    );
+  }
+  if (!params.assignee) {
+    throw new Error('Công việc này chưa được gán nhân sự phụ trách.');
+  }
+  const memberChatId = (params.assignee.telegramChatId || '').trim();
+  if (!/^-?\d{1,38}$/.test(memberChatId)) {
+    throw new Error(
+      `Nhân sự "${params.assignee.name}" chưa có Telegram Chat ID hợp lệ (cập nhật tại mục Nhân sự).`
+    );
+  }
+
+  const today = getTodayStr();
+  const isOverdue =
+    Boolean(params.dueDate) &&
+    params.dueDate! < today &&
+    params.status !== 'Hoàn thành' &&
+    params.status !== 'Không áp dụng';
+
+  const cleanNotes = (params.notes || '').trim();
+  const text = formatLines([
+    `⏰ <b>[NHẮC VIỆC] ${escapeHtml(params.clientName)}</b>${
+      params.clientTaxCode ? ` (MST: <code>${escapeHtml(params.clientTaxCode)}</code>)` : ''
+    }`,
+    `• Đầu việc: Bước ${params.stepOrder} — <b>${escapeHtml(params.taskTitle)}</b>`,
+    `• Kỳ kế toán: <code>${escapeHtml(params.periodKey)}</code> · Ưu tiên: <b>${escapeHtml(params.priority)}</b>`,
+    params.dueDate
+      ? `• Hạn chót: <code>${escapeHtml(formatDateVN(params.dueDate))}</code>${
+          isOverdue ? ' <b>(⚠️ ĐÃ QUÁ HẠN)</b>' : ''
+        }`
+      : false,
+    `• Trạng thái hiện tại: <b>${escapeHtml(params.status)}</b>${
+      params.waitingCustomer && params.status !== 'Chờ khách' ? ' (Đang chờ khách)' : ''
+    }`,
+    cleanNotes ? `• Ghi chú: ${escapeHtml(cleanNotes.slice(0, 320))}` : false,
+    `• Người nhắc: <b>${escapeHtml(params.actor.name)}</b>`,
+  ]);
+
+  await postToTelegramRelay(cleanUrl, params.settings.webhookSecret || '', [
+    { chatId: memberChatId, text },
+  ]);
 }
 
 export function formatHtml(text: unknown): string {

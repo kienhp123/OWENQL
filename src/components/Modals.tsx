@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Send, Trash2, X } from 'lucide-react';
 import {
   AccountingTask,
   BillingCycle,
@@ -489,6 +489,18 @@ export const TaskModal: React.FC<{
   onClose: () => void;
   onSave: (data: Omit<AccountingTask, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
+  onRemindTelegram?: (payload: {
+    clientId: string;
+    periodKey: string;
+    stepOrder: number;
+    title: string;
+    dueDate: string;
+    status: TaskStatus;
+    priority: Priority;
+    waitingCustomer: boolean;
+    assigneeId: string;
+    notes: string;
+  }) => Promise<void>;
 }> = ({
   initial,
   defaultPeriodKey,
@@ -500,6 +512,7 @@ export const TaskModal: React.FC<{
   onClose,
   onSave,
   onDelete,
+  onRemindTelegram,
 }) => {
   const initialClientId = initial?.clientId || defaultClientId || clients[0]?.id || '';
   const initialClientAssignee =
@@ -525,7 +538,14 @@ export const TaskModal: React.FC<{
   const [dependsStr, setDependsStr] = useState((initial?.dependsOnSteps || []).join(', '));
   const [notes, setNotes] = useState(initial?.notes || '');
   const [saving, setSaving] = useState(false);
+  const [reminding, setReminding] = useState(false);
+  const [remindNotice, setRemindNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedAssignee = members.find((m) => m.id === assigneeId) || null;
+  const assigneeHasChatId = Boolean(
+    selectedAssignee && /^-?\d{1,38}$/.test((selectedAssignee.telegramChatId || '').trim())
+  );
 
   useEffect(() => {
     if (status === 'Chờ khách') setWaitingCustomer(true);
@@ -533,6 +553,48 @@ export const TaskModal: React.FC<{
   }, [status]);
 
   const actualHint = completedAt ? getActualVsDueLabel(completedAt, dueDate) : null;
+
+  const handleRemindTelegram = async () => {
+    if (!onRemindTelegram) return;
+    setError(null);
+    setRemindNotice(null);
+    if (!title.trim()) {
+      setError('Vui lòng nhập tên đầu việc trước khi gửi nhắc việc.');
+      return;
+    }
+    if (!selectedAssignee) {
+      setError('Vui lòng chọn nhân sự phụ trách để gửi nhắc việc Telegram.');
+      return;
+    }
+    if (!assigneeHasChatId) {
+      setError(
+        `Nhân sự "${selectedAssignee.name}" chưa có Telegram Chat ID (cập nhật tại mục Nhân sự).`
+      );
+      return;
+    }
+    setReminding(true);
+    try {
+      await onRemindTelegram({
+        clientId,
+        periodKey: periodKey.trim() || defaultPeriodKey,
+        stepOrder: Math.min(50, Math.max(1, Number(stepOrder) || defaultStepOrder || 8)),
+        title: title.trim(),
+        dueDate,
+        status,
+        priority,
+        waitingCustomer,
+        assigneeId,
+        notes,
+      });
+      setRemindNotice(`Đã gửi nhắc việc Telegram tới ${selectedAssignee.name}.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Không thể gửi nhắc việc Telegram.'
+      );
+    } finally {
+      setReminding(false);
+    }
+  };
 
   const parseDependsSteps = (raw: string) =>
     Array.from(
@@ -782,6 +844,42 @@ export const TaskModal: React.FC<{
           <label className={labelCls}>Ghi chú / Điều kiện phụ thuộc</label>
           <textarea rows={3} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />
         </div>
+        {initial && onRemindTelegram && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-blue-950">
+                Nhắc việc qua Telegram cho nhân sự phụ trách
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                {!selectedAssignee ? (
+                  'Chưa chọn nhân sự phụ trách.'
+                ) : assigneeHasChatId ? (
+                  <>
+                    Người nhận: <span className="font-semibold text-slate-800">{selectedAssignee.name}</span>
+                  </>
+                ) : (
+                  <span className="text-amber-700 font-medium">
+                    {selectedAssignee.name} chưa có Telegram Chat ID (cập nhật tại mục Nhân sự)
+                  </span>
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRemindTelegram}
+              disabled={saving || reminding || !selectedAssignee || !assigneeHasChatId}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100/70 disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {reminding ? 'Đang gửi...' : 'Nhắc việc Telegram'}
+            </button>
+          </div>
+        )}
+        {remindNotice && (
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+            {remindNotice}
+          </p>
+        )}
         {error && (
           <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
             {error}

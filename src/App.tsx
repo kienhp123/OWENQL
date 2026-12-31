@@ -27,6 +27,7 @@ import {
   dispatchTaskEventNotifications,
   formatHtml,
   makeDefaultPersonalTelegramPrefs,
+  sendTaskReminderToAssignee,
 } from './services/telegramService';
 import {
   ensureUserAccount,
@@ -1287,6 +1288,30 @@ function AppShell() {
               });
             }
           }}
+          onRemindTelegram={
+            currentUser.role !== 'viewer'
+              ? async (payload) => {
+                  const client = clients.find((c) => c.id === payload.clientId);
+                  const assignee = members.find((m) => m.id === payload.assigneeId) || null;
+                  await sendTaskReminderToAssignee({
+                    settings: telegramSettings,
+                    actor: currentUser,
+                    assignee,
+                    clientName: client?.name || 'Doanh nghiệp',
+                    clientTaxCode: client?.taxCode,
+                    periodKey: payload.periodKey,
+                    stepOrder: payload.stepOrder,
+                    taskTitle: payload.title,
+                    dueDate: payload.dueDate,
+                    status: payload.status,
+                    priority: payload.priority,
+                    waitingCustomer: payload.waitingCustomer,
+                    notes: payload.notes,
+                  });
+                  showToast(`Đã gửi nhắc việc Telegram tới ${assignee?.name || 'nhân sự'}.`);
+                }
+              : undefined
+          }
         />
       )}
 
