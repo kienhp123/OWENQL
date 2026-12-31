@@ -938,6 +938,7 @@ export const MemberModal: React.FC<{
   const [email, setEmail] = useState(initial?.email || '');
   const [phone, setPhone] = useState(initial?.phone || '');
   const [color, setColor] = useState(initial?.color || '#1d4ed8');
+  const [telegramChatId, setTelegramChatId] = useState(initial?.telegramChatId || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -946,14 +947,26 @@ export const MemberModal: React.FC<{
     const cleanName = name.trim();
     const cleanPos = position.trim();
     const cleanEmail = email.trim().toLowerCase();
+    const cleanChatId = telegramChatId.replace(/\s+/g, '');
     if (!cleanName || !cleanPos || !cleanEmail) {
       setError('Vui lòng nhập đầy đủ họ tên, chức danh và email.');
+      return;
+    }
+    if (cleanChatId && !/^-?\d{1,38}$/.test(cleanChatId)) {
+      setError('Telegram Chat ID chỉ được chứa chữ số (có thể bắt đầu bằng dấu - nếu là nhóm).');
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await onSave({ name: cleanName, position: cleanPos, email: cleanEmail, phone: phone.trim(), color });
+      await onSave({
+        name: cleanName,
+        position: cleanPos,
+        email: cleanEmail,
+        phone: phone.trim(),
+        color,
+        telegramChatId: cleanChatId,
+      });
       onClose();
     } catch (err) {
       let msg = 'Không thể lưu nhân sự vào cơ sở dữ liệu.';
@@ -998,8 +1011,21 @@ export const MemberModal: React.FC<{
           </div>
           <div>
             <label className={labelCls}>Màu nhận diện</label>
-            <input type="color" className="h-9 w-full rounded-lg border border-slate-200 p-1 cursor-pointer" value={color} onChange={(e) => setColor(e.target.value)} />
+            <input type="color" className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 p-1 cursor-pointer" value={color} onChange={(e) => setColor(e.target.value)} />
           </div>
+        </div>
+        <div>
+          <label className={labelCls}>Telegram Chat ID (nhận tin giao việc)</label>
+          <input
+            className={`${inputCls} font-mono`}
+            value={telegramChatId}
+            onChange={(e) => setTelegramChatId(e.target.value)}
+            placeholder="VD: 123456789"
+            maxLength={40}
+          />
+          <p className="mt-1 text-[11px] text-slate-500">
+            Nhân viên nhắn <span className="font-mono">/start</span> cho bot công ty hoặc dùng <span className="font-mono">@userinfobot</span> để lấy dãy số Chat ID.
+          </p>
         </div>
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">Hủy</button>

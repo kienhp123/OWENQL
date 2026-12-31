@@ -14,9 +14,18 @@ import {
   TaskStatus,
   TaskTemplate,
   TaxRecord,
+  TelegramSettings,
   WeeklyPlan,
   WorkflowStep,
 } from './types';
+import {
+  DEFAULT_TELEGRAM_SETTINGS,
+  dispatchAdminChangeNotification,
+  dispatchBulkPeriodTasksNotification,
+  dispatchClientEventNotifications,
+  dispatchTaskEventNotifications,
+  formatHtml,
+} from './services/telegramService';
 import {
   ensureUserAccount,
   fetchNotifLastSeen,
@@ -39,6 +48,7 @@ import {
   saveTask,
   saveTaskTemplate,
   saveTaxRecord,
+  saveTelegramSettings,
   saveWeeklyPlan,
   saveWorkflowStep,
   seedAccountingDemoData,
@@ -57,6 +67,7 @@ import {
   subscribeTaskTemplates,
   subscribeTaxRecords,
   subscribeTaxRecordsForClientIds,
+  subscribeTelegramSettings,
   subscribeUsers,
   subscribeWeeklyPlans,
   subscribeWorkflowSteps,
@@ -126,6 +137,9 @@ function AppShell() {
   const [plans, setPlans] = useState<WeeklyPlan[]>([]);
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [accountInvites, setAccountInvites] = useState<AccountInvite[]>([]);
+  const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(
+    DEFAULT_TELEGRAM_SETTINGS
+  );
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
@@ -240,6 +254,7 @@ function AppShell() {
       setPlans([]);
       setUsers([]);
       setAccountInvites([]);
+      setTelegramSettings(DEFAULT_TELEGRAM_SETTINGS);
       autoGenCheckedRef.current.clear();
       return;
     }
@@ -275,6 +290,7 @@ function AppShell() {
         subscribeWorkflowSteps(setWorkflowSteps, (err) => {
           showToast(`Lỗi tải quy trình làm việc: ${err.message}`, 'err');
         }),
+        subscribeTelegramSettings(setTelegramSettings, () => {}),
       ];
       return () => unsubs.forEach((fn) => fn());
     }
@@ -306,12 +322,15 @@ function AppShell() {
       subscribeWeeklyPlans(setPlans),
     ];
     if (currentUser.role === 'admin') {
+      unsubs.push(subscribeTelegramSettings(setTelegramSettings, () => {}));
       unsubs.push(subscribeUsers(setUsers, () => {}));
       unsubs.push(
         subscribeAccountInvites(setAccountInvites, (err) => {
           showToast(`Lỗi tải danh sách tài khoản chờ: ${err.message}`, 'err');
         })
       );
+    } else {
+      setTelegramSettings(DEFAULT_TELEGRAM_SETTINGS);
     }
     return () => unsubs.forEach((fn) => fn());
   }, [authReady, currentUser?.uid, currentUser?.role, currentUser?.email]);
@@ -419,10 +438,18 @@ function AppShell() {
       todayPeriod,
       { verifyRemote: true }
     )
-      .then((added) => {
+      .then(({ added, createdTasks }) => {
         if (added > 0) {
           showToast(
             `Đã tự động khởi tạo ${added} đầu việc chuẩn cho kỳ ${todayPeriod.slice(5)}/${todayPeriod.slice(0, 4)}.`
+          );
+          dispatchBulkPeriodTasksNotification(
+            telegramSettings,
+            currentUser,
+            todayPeriod,
+            createdTasks,
+            members,
+            'Tự động khởi tạo đầu việc kỳ'
           );
         }
       })
@@ -595,7 +622,7 @@ function AppShell() {
       return;
     }
     try {
-      const added = await generatePeriodTasksForClients(
+      const { added, createdTasks } = await generatePeriodTasksForClients(
         currentUser,
         list,
         templates,
@@ -604,6 +631,13 @@ function AppShell() {
       );
       if (added > 0) {
         showToast(`Đã khởi tạo ${added} đầu việc chuẩn cho kỳ ${periodKey}.`);
+        dispatchBulkPeriodTasksNotification(
+          telegramSettings,
+          currentUser,
+          periodKey,
+          createdTasks,
+          members
+        );
       } else {
         showToast(`Toàn bộ đầu việc kỳ ${periodKey} đã tồn tại.`);
       }
@@ -619,6 +653,20 @@ function AppShell() {
     }
     await quickUpdateTaskStatus(task, status);
     showToast(`Đã cập nhật trạng thái: ${status}`);
+    if (currentUser) {
+      const client = clients.find((c) => c.id === task.clientId);
+      const assignee = members.find((m) => m.id === task.assigneeId) || null;
+      dispatchTaskEventNotifications(telegramSettings, currentUser, {
+        kind: 'status',
+        clientName: client?.name || 'Doanh nghiệp',
+        periodKey: task.periodKey,
+        stepOrder: task.stepOrder,
+        taskTitle: task.title,
+        status,
+        dueDate: task.dueDate,
+        assignee,
+      });
+    }
   };
 
   const handleUpdateTaskCompletedDate = async (
@@ -634,6 +682,21 @@ function AppShell() {
       );
     } else {
       showToast('Đã xóa ngày hoàn thành thực tế.');
+    }
+    if (currentUser) {
+      const client = clients.find((c) => c.id === task.clientId);
+      const assignee = members.find((m) => m.id === task.assigneeId) || null;
+      dispatchTaskEventNotifications(telegramSettings, currentUser, {
+        kind: 'completed_date',
+        clientName: client?.name || 'Doanh nghiệp',
+        periodKey: task.periodKey,
+        stepOrder: task.stepOrder,
+        taskTitle: task.title,
+        status: completedAt ? 'Hoàn thành' : task.status,
+        dueDate: task.dueDate,
+        completedAt,
+        assignee,
+      });
     }
   };
 
@@ -733,6 +796,11 @@ function AppShell() {
                 await removeClient(c.id);
                 setSelectedClientId(null);
                 showToast(`Đã xóa doanh nghiệp ${c.name}.`);
+                dispatchClientEventNotifications(telegramSettings, currentUser, {
+                  kind: 'deleted',
+                  client: c,
+                  assignee: members.find((m) => m.id === c.assigneeId) || null,
+                });
               }}
               onGenerateTasksForClient={(c) => handleBulkGeneratePeriod([c])}
               onQuickStatusChange={handleQuickStatusChange}
@@ -806,6 +874,10 @@ function AppShell() {
               onSavePlan={async (payload) => {
                 await saveWeeklyPlan(currentUser, payload);
                 showToast('Đã lưu chỉ đạo kế hoạch chung.');
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Cập nhật kế hoạch tuần chung',
+                  details: [`• Tuần: <code>${formatHtml(payload.weekKey)}</code>`],
+                });
               }}
               onQuickStatusChange={handleQuickStatusChange}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
@@ -829,6 +901,10 @@ function AppShell() {
               onSavePlan={async (payload) => {
                 await saveWeeklyPlan(currentUser, payload);
                 showToast('Đã lưu kế hoạch cá nhân.');
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Cập nhật kế hoạch tuần cá nhân',
+                  details: [`• Tuần: <code>${formatHtml(payload.weekKey)}</code>`],
+                });
               }}
               onQuickStatusChange={handleQuickStatusChange}
               onUpdateCompletedDate={handleUpdateTaskCompletedDate}
@@ -849,14 +925,27 @@ function AppShell() {
               onDeleteStep={async (step) => {
                 await removeWorkflowStep(step.id);
                 showToast(`Đã xóa bước "${step.title}".`);
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Xóa bước quy trình làm việc',
+                  details: [`• Bước ${step.order}: <b>${formatHtml(step.title)}</b>`],
+                });
               }}
               onMoveStep={async (stepA, stepB) => {
                 await swapWorkflowStepOrder(currentUser, stepA, stepB);
                 showToast('Đã cập nhật thứ tự quy trình.');
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Đổi thứ tự quy trình làm việc',
+                  details: [
+                    `• Hoán đổi: <b>${formatHtml(stepA.title)}</b> ↔ <b>${formatHtml(stepB.title)}</b>`,
+                  ],
+                });
               }}
               onSeedDefaults={async () => {
                 await seedDefaultWorkflowSteps(currentUser);
                 showToast('Đã nạp quy trình làm việc chuẩn 8 bước.');
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Khôi phục quy trình làm việc chuẩn 8 bước',
+                });
               }}
             />
           )}
@@ -871,6 +960,9 @@ function AppShell() {
               onResetDefaults={async () => {
                 await seedDefaultTaskTemplates(currentUser);
                 showToast('Đã khôi phục 7 đầu việc mẫu chuẩn.');
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Khôi phục 7 đầu việc mẫu chuẩn',
+                });
               }}
             />
           )}
@@ -887,6 +979,10 @@ function AppShell() {
               onDeleteMember={async (m) => {
                 await removeMember(m.id);
                 showToast(`Đã xóa nhân sự ${m.name}.`);
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Xóa nhân sự kế toán',
+                  details: [`• Họ tên: <b>${formatHtml(m.name)}</b> (${formatHtml(m.email)})`],
+                });
               }}
             />
           )}
@@ -896,17 +992,38 @@ function AppShell() {
               currentUser={currentUser}
               users={users}
               invites={accountInvites}
+              telegramSettings={telegramSettings}
+              onSaveTelegramSettings={async (payload) => {
+                await saveTelegramSettings(currentUser, payload);
+              }}
               onUpdateAccess={async (uid, payload) => {
                 await updateUserAccess(uid, payload);
                 showToast('Đã cập nhật quyền truy cập.');
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Cập nhật phân quyền tài khoản',
+                  details: [
+                    `• Tài khoản: <b>${formatHtml(payload.name)}</b>`,
+                    `• Vai trò: <code>${formatHtml(payload.role)}</code> · ${payload.active ? 'Hoạt động' : 'Tạm khóa'}`,
+                  ],
+                });
               }}
               onSaveInvite={async (payload) => {
                 await saveAccountInvite(currentUser, payload);
                 showToast(`Đã cấp quyền trước cho ${payload.email}.`);
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Cấp quyền trước qua email Google',
+                  details: [
+                    `• Email: <code>${formatHtml(payload.email)}</code> · Vai trò: <code>${formatHtml(payload.role)}</code>`,
+                  ],
+                });
               }}
               onDeleteInvite={async (inviteEmail) => {
                 await removeAccountInvite(inviteEmail);
                 showToast(`Đã xóa lời mời ${inviteEmail}.`);
+                dispatchAdminChangeNotification(telegramSettings, currentUser, {
+                  title: 'Xóa lời mời cấp quyền trước',
+                  details: [`• Email: <code>${formatHtml(inviteEmail)}</code>`],
+                });
               }}
             />
           )}
@@ -930,8 +1047,10 @@ function AppShell() {
           isAdmin={isAdmin}
           onClose={() => setClientModal({ open: false, editing: null })}
           onSave={async (data) => {
-            const savedId = await saveClient(currentUser, data, clientModal.editing?.id, isAdmin);
-            if (!clientModal.editing && savedId && data.status === 'active') {
+            const editingClient = clientModal.editing;
+            const savedId = await saveClient(currentUser, data, editingClient?.id, isAdmin);
+            let totalAdded = 0;
+            if (!editingClient && savedId && data.status === 'active') {
               const newClientObj: ClientCompany = {
                 ...data,
                 id: savedId,
@@ -943,9 +1062,8 @@ function AppShell() {
               const targetPeriods = Array.from(
                 new Set([periodKey, getCurrentPeriodKey()])
               );
-              let totalAdded = 0;
               for (const pKey of targetPeriods) {
-                totalAdded += await generatePeriodTasksForClients(
+                const res = await generatePeriodTasksForClients(
                   currentUser,
                   [newClientObj],
                   templates,
@@ -953,6 +1071,7 @@ function AppShell() {
                   pKey,
                   { verifyRemote: true }
                 );
+                totalAdded += res.added;
               }
               showToast(
                 totalAdded > 0
@@ -961,9 +1080,17 @@ function AppShell() {
               );
             } else {
               showToast(
-                clientModal.editing ? 'Đã cập nhật doanh nghiệp.' : 'Đã thêm doanh nghiệp mới.'
+                editingClient ? 'Đã cập nhật doanh nghiệp.' : 'Đã thêm doanh nghiệp mới.'
               );
             }
+            const assignee = members.find((m) => m.id === data.assigneeId) || null;
+            dispatchClientEventNotifications(telegramSettings, currentUser, {
+              kind: editingClient ? 'updated' : 'created',
+              client: data,
+              assignee,
+              previousAssigneeId: editingClient?.assigneeId,
+              autoCreatedTasksCount: totalAdded || undefined,
+            });
           }}
         />
       )}
@@ -976,12 +1103,31 @@ function AppShell() {
           isAdmin={isAdmin}
           onClose={() => setContractModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveContract(currentUser, data, contractModal.editing?.id);
+            const editing = contractModal.editing;
+            await saveContract(currentUser, data, editing?.id);
             showToast('Đã lưu hợp đồng.');
+            const client = clients.find((c) => c.id === data.clientId);
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: editing ? 'Cập nhật hợp đồng dịch vụ' : 'Thêm hợp đồng dịch vụ mới',
+              details: [
+                `• Số HĐ: <code>${formatHtml(data.contractNo)}</code> — ${formatHtml(data.title)}`,
+                `• Doanh nghiệp: <b>${formatHtml(client?.name || data.clientId)}</b>`,
+                `• Phí dịch vụ: <b>${data.serviceFee.toLocaleString('vi-VN')} đ</b>`,
+              ],
+            });
           }}
           onDelete={async (id) => {
+            const target = contracts.find((ct) => ct.id === id);
             await removeContract(id);
             showToast('Đã xóa hợp đồng.');
+            const client = target ? clients.find((c) => c.id === target.clientId) : undefined;
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: 'Xóa hợp đồng dịch vụ',
+              details: [
+                target ? `• Số HĐ: <code>${formatHtml(target.contractNo)}</code>` : '',
+                client ? `• Doanh nghiệp: <b>${formatHtml(client.name)}</b>` : '',
+              ].filter(Boolean),
+            });
           }}
         />
       )}
@@ -996,12 +1142,32 @@ function AppShell() {
           isAdmin={isAdmin}
           onClose={() => setInvoiceModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveInvoice(currentUser, data, invoiceModal.editing?.id);
+            const editing = invoiceModal.editing;
+            await saveInvoice(currentUser, data, editing?.id);
             showToast('Đã lưu hóa đơn.');
+            const client = clients.find((c) => c.id === data.clientId);
+            const total = Math.round(data.amount * (1 + data.vatRate / 100));
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: editing ? 'Cập nhật hóa đơn phí dịch vụ' : 'Tạo hóa đơn phí dịch vụ mới',
+              details: [
+                `• Số HĐ: <code>${formatHtml(data.invoiceNo)}</code> · Kỳ <code>${formatHtml(data.periodKey)}</code>`,
+                `• Doanh nghiệp: <b>${formatHtml(client?.name || data.clientId)}</b>`,
+                `• Tổng thanh toán: <b>${total.toLocaleString('vi-VN')} đ</b> · Trạng thái: <code>${formatHtml(data.status)}</code>`,
+              ],
+            });
           }}
           onDelete={async (id) => {
+            const target = invoices.find((inv) => inv.id === id);
             await removeInvoice(id);
             showToast('Đã xóa hóa đơn.');
+            const client = target ? clients.find((c) => c.id === target.clientId) : undefined;
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: 'Xóa hóa đơn phí dịch vụ',
+              details: [
+                target ? `• Số hóa đơn: <code>${formatHtml(target.invoiceNo)}</code>` : '',
+                client ? `• Doanh nghiệp: <b>${formatHtml(client.name)}</b>` : '',
+              ].filter(Boolean),
+            });
           }}
         />
       )}
@@ -1015,12 +1181,44 @@ function AppShell() {
           isAdmin={isAdmin}
           onClose={() => setTaskModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveTask(currentUser, data, taskModal.editing?.id, isAdmin);
+            const editing = taskModal.editing;
+            await saveTask(currentUser, data, editing?.id, isAdmin);
             showToast('Đã lưu công việc.');
+            const client = clients.find((c) => c.id === data.clientId);
+            const effectiveAssigneeId = isAdmin || !editing ? data.assigneeId : editing.assigneeId;
+            const assignee = members.find((m) => m.id === effectiveAssigneeId) || null;
+            dispatchTaskEventNotifications(telegramSettings, currentUser, {
+              kind: editing ? 'updated' : 'created',
+              clientName: client?.name || 'Doanh nghiệp',
+              periodKey: data.periodKey,
+              stepOrder: data.stepOrder,
+              taskTitle: data.title,
+              status: data.status,
+              dueDate: data.dueDate,
+              completedAt: data.completedAt,
+              assignee,
+              previousAssigneeId: editing?.assigneeId,
+              newAssigneeId: effectiveAssigneeId,
+            });
           }}
           onDelete={async (id) => {
+            const target = tasks.find((t) => t.id === id);
             await removeTask(id);
             showToast('Đã xóa công việc.');
+            if (target) {
+              const client = clients.find((c) => c.id === target.clientId);
+              const assignee = members.find((m) => m.id === target.assigneeId) || null;
+              dispatchTaskEventNotifications(telegramSettings, currentUser, {
+                kind: 'deleted',
+                clientName: client?.name || 'Doanh nghiệp',
+                periodKey: target.periodKey,
+                stepOrder: target.stepOrder,
+                taskTitle: target.title,
+                status: target.status,
+                dueDate: target.dueDate,
+                assignee,
+              });
+            }
           }}
         />
       )}
@@ -1034,12 +1232,33 @@ function AppShell() {
           isAdmin={isAdmin}
           onClose={() => setTaxModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveTaxRecord(currentUser, data, taxModal.editing?.id);
+            const editing = taxModal.editing;
+            await saveTaxRecord(currentUser, data, editing?.id);
             showToast('Đã lưu sổ thuế.');
+            const client = clients.find((c) => c.id === data.clientId);
+            const totalEst = data.vatEstimated + data.pitEstimated + data.citEstimated;
+            const totalPaid = data.vatPaid + data.pitPaid + data.citPaid;
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: editing ? 'Cập nhật sổ theo dõi thuế' : 'Thêm sổ theo dõi thuế',
+              details: [
+                `• Doanh nghiệp: <b>${formatHtml(client?.name || data.clientId)}</b>`,
+                `• Kỳ thuế: <code>${formatHtml(data.periodKey)}</code> (${data.periodType === 'quarter' ? 'Quý' : 'Tháng'})`,
+                `• Tạm tính: <b>${totalEst.toLocaleString('vi-VN')} đ</b> · Đã nộp: <b>${totalPaid.toLocaleString('vi-VN')} đ</b>`,
+              ],
+            });
           }}
           onDelete={async (id) => {
+            const target = taxRecords.find((r) => r.id === id);
             await removeTaxRecord(id);
             showToast('Đã xóa bản ghi thuế.');
+            const client = target ? clients.find((c) => c.id === target.clientId) : undefined;
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: 'Xóa bản ghi sổ thuế',
+              details: [
+                client ? `• Doanh nghiệp: <b>${formatHtml(client.name)}</b>` : '',
+                target ? `• Kỳ thuế: <code>${formatHtml(target.periodKey)}</code>` : '',
+              ].filter(Boolean),
+            });
           }}
         />
       )}
@@ -1049,8 +1268,16 @@ function AppShell() {
           initial={memberModal.editing}
           onClose={() => setMemberModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveMember(currentUser, data, memberModal.editing?.id);
+            const editing = memberModal.editing;
+            await saveMember(currentUser, data, editing?.id);
             showToast('Đã lưu thông tin nhân sự.');
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: editing ? 'Cập nhật hồ sơ nhân sự' : 'Thêm nhân sự kế toán mới',
+              details: [
+                `• Họ tên: <b>${formatHtml(data.name)}</b> — ${formatHtml(data.position)}`,
+                `• Email: <code>${formatHtml(data.email)}</code>${data.telegramChatId ? ` · TG: <code>${formatHtml(data.telegramChatId)}</code>` : ''}`,
+              ],
+            });
           }}
         />
       )}
@@ -1060,12 +1287,22 @@ function AppShell() {
           initial={templateModal.editing}
           onClose={() => setTemplateModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveTaskTemplate(currentUser, data, templateModal.editing?.id);
+            const editing = templateModal.editing;
+            await saveTaskTemplate(currentUser, data, editing?.id);
             showToast('Đã lưu mẫu công việc.');
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: editing ? 'Cập nhật mẫu công việc chuẩn' : 'Thêm mẫu công việc chuẩn',
+              details: [`• Bước ${data.stepOrder} (<code>${formatHtml(data.code)}</code>): <b>${formatHtml(data.title)}</b>`],
+            });
           }}
           onDelete={async (id) => {
+            const target = templates.find((t) => t.id === id);
             await removeTaskTemplate(id);
             showToast('Đã xóa mẫu việc.');
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: 'Xóa mẫu công việc chuẩn',
+              details: target ? [`• Bước ${target.stepOrder}: <b>${formatHtml(target.title)}</b>`] : [],
+            });
           }}
         />
       )}
@@ -1080,16 +1317,26 @@ function AppShell() {
           }
           onClose={() => setWorkflowModal({ open: false, editing: null })}
           onSave={async (data) => {
-            await saveWorkflowStep(currentUser, data, workflowModal.editing?.id);
+            const editing = workflowModal.editing;
+            await saveWorkflowStep(currentUser, data, editing?.id);
             showToast(
-              workflowModal.editing
+              editing
                 ? 'Đã cập nhật bước quy trình.'
                 : 'Đã thêm bước quy trình mới.'
             );
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: editing ? 'Cập nhật bước quy trình làm việc' : 'Thêm bước quy trình làm việc',
+              details: [`• Bước ${data.order} (${formatHtml(data.phase)}): <b>${formatHtml(data.title)}</b>`],
+            });
           }}
           onDelete={async (id) => {
+            const target = workflowSteps.find((s) => s.id === id);
             await removeWorkflowStep(id);
             showToast('Đã xóa bước quy trình.');
+            dispatchAdminChangeNotification(telegramSettings, currentUser, {
+              title: 'Xóa bước quy trình làm việc',
+              details: target ? [`• Bước ${target.order}: <b>${formatHtml(target.title)}</b>`] : [],
+            });
           }}
         />
       )}
@@ -1100,13 +1347,27 @@ function AppShell() {
           clientName={clients.find((c) => c.id === completionModal.task.clientId)?.name}
           onClose={() => setCompletionModal(null)}
           onConfirm={async (completedAt) => {
+            const targetTask = completionModal.task;
             await quickUpdateTaskStatus(
-              completionModal.task,
+              targetTask,
               'Hoàn thành',
               false,
               completedAt
             );
             showToast(`Đã hoàn thành (thực tế: ${formatDateVN(completedAt)}).`);
+            const client = clients.find((c) => c.id === targetTask.clientId);
+            const assignee = members.find((m) => m.id === targetTask.assigneeId) || null;
+            dispatchTaskEventNotifications(telegramSettings, currentUser, {
+              kind: 'status',
+              clientName: client?.name || 'Doanh nghiệp',
+              periodKey: targetTask.periodKey,
+              stepOrder: targetTask.stepOrder,
+              taskTitle: targetTask.title,
+              status: 'Hoàn thành',
+              dueDate: targetTask.dueDate,
+              completedAt,
+              assignee,
+            });
           }}
         />
       )}

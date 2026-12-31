@@ -31,10 +31,15 @@ import {
   TaskStatus,
   TaskTemplate,
   TaxRecord,
+  TelegramSettings,
   UserRole,
   WeeklyPlan,
   WorkflowStep,
 } from '../types';
+import {
+  BulkGeneratedTaskSummaryItem,
+  DEFAULT_TELEGRAM_SETTINGS,
+} from './telegramService';
 import {
   computeTemplateDueDate,
   DEFAULT_ACCOUNTING_TEMPLATES,
@@ -306,6 +311,7 @@ export function subscribeMembers(
               email: x.email || '',
               phone: x.phone || '',
               color: x.color || '#1d4ed8',
+              telegramChatId: String(x.telegramChatId || ''),
               createdBy: x.createdBy || '',
               createdAt: tsToIso(x.createdAt),
               updatedAt: tsToIso(x.updatedAt),
@@ -595,6 +601,7 @@ function mapMemberDoc(id: string, x: Record<string, unknown>): Member {
     email: String(x.email || ''),
     phone: String(x.phone || ''),
     color: String(x.color || '#1d4ed8'),
+    telegramChatId: String(x.telegramChatId || ''),
     createdBy: String(x.createdBy || ''),
     createdAt: tsToIso(x.createdAt),
     updatedAt: tsToIso(x.updatedAt),
@@ -919,6 +926,7 @@ export async function saveMember(
       email: clampStr(payload.email, 160).toLowerCase(),
       phone: clampStr(payload.phone, 30),
       color: /^#[0-9a-fA-F]{6}$/.test(payload.color) ? payload.color : '#1d4ed8',
+      telegramChatId: clampStr(payload.telegramChatId, 40).replace(/\s+/g, ''),
     };
     if (id) {
       await updateDoc(doc(db, 'members', id), { ...clean, updatedAt: serverTimestamp() });
@@ -1436,7 +1444,7 @@ export async function generatePeriodTasksForClients(
   existingTasks: AccountingTask[],
   periodKey: string,
   options?: { verifyRemote?: boolean }
-): Promise<number> {
+): Promise<{ added: number; createdTasks: BulkGeneratedTaskSummaryItem[] }> {
   const sourceTemplates =
     templates.length > 0
       ? templates
@@ -1468,7 +1476,7 @@ export async function generatePeriodTasksForClients(
     }
   }
 
-  if (candidates.length === 0) return 0;
+  if (candidates.length === 0) return { added: 0, createdTasks: [] };
 
   let toCreate = candidates;
   if (options?.verifyRemote) {
@@ -1485,15 +1493,17 @@ export async function generatePeriodTasksForClients(
     toCreate = checks.filter((x): x is NonNullable<typeof x> => x !== null);
   }
 
-  if (toCreate.length === 0) return 0;
+  if (toCreate.length === 0) return { added: 0, createdTasks: [] };
 
   let batch = writeBatch(db);
   let count = 0;
   let inBatch = 0;
+  const createdTasks: BulkGeneratedTaskSummaryItem[] = [];
 
   for (const { client, tpl, taskId } of toCreate) {
     const active = isTemplateActiveForClient(tpl, client.taxCycle, periodKey);
     const dueDate = computeTemplateDueDate(tpl, periodKey);
+    const status: TaskStatus = active ? 'Cần làm' : 'Không áp dụng';
 
     batch.set(doc(db, 'tasks', taskId), {
       clientId: client.id,
@@ -1508,7 +1518,7 @@ export async function generatePeriodTasksForClients(
         tpl.stepOrder === 2 || tpl.stepOrder === 5 || tpl.stepOrder === 6 || tpl.stepOrder === 7
           ? 'Cao'
           : 'Trung bình',
-      status: active ? 'Cần làm' : 'Không áp dụng',
+      status,
       waitingCustomer: false,
       dependsOnSteps: (tpl.dependsOnSteps || []).slice(0, 5),
       notes: clampStr(
@@ -1522,6 +1532,16 @@ export async function generatePeriodTasksForClients(
       createdByName: clampStr(actor.name, 120),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    createdTasks.push({
+      clientId: client.id,
+      clientName: client.name,
+      assigneeId: client.assigneeId,
+      periodKey,
+      stepOrder: tpl.stepOrder,
+      title: tpl.title,
+      dueDate,
+      status,
     });
     count++;
     inBatch++;
@@ -1539,7 +1559,7 @@ export async function generatePeriodTasksForClients(
       handleFirestoreError(error, OperationType.WRITE, 'tasks');
     }
   }
-  return count;
+  return { added: count, createdTasks };
 }
 
 export async function saveTaxRecord(
@@ -1684,6 +1704,7 @@ export async function seedAccountingDemoData(actor: AuthUser, periodKey: string)
         email: s.email,
         phone: s.phone,
         color: s.color,
+        telegramChatId: '',
         createdBy: actor.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -2039,4 +2060,68 @@ export async function countTasksForClient(clientId: string): Promise<number> {
   const q = query(collection(db, 'tasks'), where('clientId', '==', clientId), limit(100));
   const snap = await getDocs(q);
   return snap.size;
+}
+
+// ---------------------------------------------------------------------------
+// Telegram Settings (Admin writes, Admin & Member read)
+// ---------------------------------------------------------------------------
+export function subscribeTelegramSettings(
+  onData: (settings: TelegramSettings) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(
+    doc(db, 'settings', 'telegram'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ ...DEFAULT_TELEGRAM_SETTINGS });
+        return;
+      }
+      const x = snap.data();
+      onData({
+        id: snap.id,
+        enabled: Boolean(x.enabled),
+        webhookUrl: String(x.webhookUrl || ''),
+        adminChatIds: String(x.adminChatIds || ''),
+        webhookSecret: String(x.webhookSecret || ''),
+        notifyAdminOnAllChanges: x.notifyAdminOnAllChanges !== false,
+        notifyMemberOnAssign: x.notifyMemberOnAssign !== false,
+        updatedBy: String(x.updatedBy || ''),
+        updatedByName: String(x.updatedByName || ''),
+        updatedAt: tsToIso(x.updatedAt),
+      });
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, 'settings/telegram');
+    }
+  );
+}
+
+export async function saveTelegramSettings(
+  actor: AuthUser,
+  payload: Omit<TelegramSettings, 'id' | 'updatedBy' | 'updatedByName' | 'updatedAt'>
+) {
+  const path = 'settings/telegram';
+  const ref = doc(db, 'settings', 'telegram');
+  try {
+    const clean = {
+      enabled: Boolean(payload.enabled),
+      webhookUrl: sanitizeHttpUrl(payload.webhookUrl),
+      adminChatIds: clampStr(payload.adminChatIds, 300),
+      webhookSecret: clampStr(payload.webhookSecret, 120),
+      notifyAdminOnAllChanges: Boolean(payload.notifyAdminOnAllChanges),
+      notifyMemberOnAssign: Boolean(payload.notifyMemberOnAssign),
+      updatedBy: actor.uid,
+      updatedByName: clampStr(actor.name, 120),
+      updatedAt: serverTimestamp(),
+    };
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, clean);
+    } else {
+      await setDoc(ref, clean);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }

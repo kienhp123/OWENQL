@@ -1,13 +1,31 @@
 import React from 'react';
-import { Check, Copy, Lock, Pencil, Plus, Trash2, Unlock, UserPlus } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Lock,
+  Pencil,
+  Plus,
+  Send,
+  Trash2,
+  Unlock,
+  UserPlus,
+} from 'lucide-react';
 import {
   AccountInvite,
   AccountingTask,
   AuthUser,
   ClientCompany,
   Member,
+  TelegramSettings,
   UserRole,
 } from '../types';
+import {
+  GAS_SAMPLE_CODE,
+  parseAdminChatIds,
+  sendTelegramTest,
+} from '../services/telegramService';
 
 interface TeamViewProps {
   periodKey: string;
@@ -126,6 +144,13 @@ export const TeamView: React.FC<TeamViewProps> = ({
                           {mb.phone}
                         </a>
                       )}
+                      {mb.telegramChatId ? (
+                        <p className="font-mono text-[11px] text-emerald-700">
+                          Telegram ID: {mb.telegramChatId}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-400">Chưa gắn Telegram ID</p>
+                      )}
                     </div>
                     <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
                       <div>
@@ -204,6 +229,13 @@ export const TeamView: React.FC<TeamViewProps> = ({
                       <td className="py-3.5 px-3 text-xs text-slate-600">
                         <div>{mb.email}</div>
                         {mb.phone && <div className="font-mono text-slate-500">{mb.phone}</div>}
+                        {mb.telegramChatId ? (
+                          <div className="font-mono text-[11px] text-emerald-700">
+                            TG: {mb.telegramChatId}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-400">Chưa gắn Telegram ID</div>
+                        )}
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                         {assignedClients.length}
@@ -249,6 +281,10 @@ interface AccountsViewProps {
   currentUser: AuthUser;
   users: AuthUser[];
   invites: AccountInvite[];
+  telegramSettings: TelegramSettings;
+  onSaveTelegramSettings: (
+    payload: Omit<TelegramSettings, 'id' | 'updatedBy' | 'updatedByName' | 'updatedAt'>
+  ) => Promise<void>;
   onUpdateAccess: (userId: string, payload: { name: string; role: UserRole; active: boolean }) => void;
   onSaveInvite: (payload: { email: string; name: string; role: UserRole; active: boolean }) => Promise<void>;
   onDeleteInvite: (email: string) => Promise<void>;
@@ -258,6 +294,8 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   currentUser,
   users,
   invites,
+  telegramSettings,
+  onSaveTelegramSettings,
   onUpdateAccess,
   onSaveInvite,
   onDeleteInvite,
@@ -268,6 +306,111 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
+
+  // Telegram settings form state
+  const [tgEnabled, setTgEnabled] = React.useState(telegramSettings.enabled);
+  const [tgWebhookUrl, setTgWebhookUrl] = React.useState(telegramSettings.webhookUrl);
+  const [tgAdminChatIds, setTgAdminChatIds] = React.useState(telegramSettings.adminChatIds);
+  const [tgSecret, setTgSecret] = React.useState(telegramSettings.webhookSecret);
+  const [tgNotifyAdmin, setTgNotifyAdmin] = React.useState(telegramSettings.notifyAdminOnAllChanges);
+  const [tgNotifyMember, setTgNotifyMember] = React.useState(telegramSettings.notifyMemberOnAssign);
+  const [tgSaving, setTgSaving] = React.useState(false);
+  const [tgTesting, setTgTesting] = React.useState(false);
+  const [tgNotice, setTgNotice] = React.useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+  const [showGasGuide, setShowGasGuide] = React.useState(false);
+  const [copiedGas, setCopiedGas] = React.useState(false);
+
+  React.useEffect(() => {
+    setTgEnabled(telegramSettings.enabled);
+    setTgWebhookUrl(telegramSettings.webhookUrl);
+    setTgAdminChatIds(telegramSettings.adminChatIds);
+    setTgSecret(telegramSettings.webhookSecret);
+    setTgNotifyAdmin(telegramSettings.notifyAdminOnAllChanges);
+    setTgNotifyMember(telegramSettings.notifyMemberOnAssign);
+  }, [telegramSettings]);
+
+  const handleSaveTelegram = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUrl = tgWebhookUrl.trim();
+    if (cleanUrl && !/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+      setTgNotice({
+        msg: 'Webhook URL phải bắt đầu bằng https:// (link Web App từ Google Apps Script).',
+        kind: 'err',
+      });
+      return;
+    }
+    if (tgEnabled && !cleanUrl) {
+      setTgNotice({
+        msg: 'Vui lòng nhập Webhook URL của Google Apps Script trước khi bật thông báo.',
+        kind: 'err',
+      });
+      return;
+    }
+    if (tgEnabled && tgNotifyAdmin && parseAdminChatIds(tgAdminChatIds).length === 0) {
+      setTgNotice({
+        msg: 'Vui lòng nhập ít nhất 1 Telegram Chat ID hợp lệ cho Admin (dãy số).',
+        kind: 'err',
+      });
+      return;
+    }
+
+    setTgNotice(null);
+    setTgSaving(true);
+    try {
+      await onSaveTelegramSettings({
+        enabled: tgEnabled,
+        webhookUrl: cleanUrl,
+        adminChatIds: tgAdminChatIds.trim(),
+        webhookSecret: tgSecret.trim(),
+        notifyAdminOnAllChanges: tgNotifyAdmin,
+        notifyMemberOnAssign: tgNotifyMember,
+      });
+      setTgNotice({ msg: 'Đã lưu cấu hình thông báo Telegram.', kind: 'ok' });
+    } catch (err) {
+      setTgNotice({
+        msg: err instanceof Error ? err.message : 'Không thể lưu cấu hình Telegram.',
+        kind: 'err',
+      });
+    } finally {
+      setTgSaving(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setTgNotice(null);
+    setTgTesting(true);
+    try {
+      const { sentTargets } = await sendTelegramTest(
+        {
+          webhookUrl: tgWebhookUrl.trim(),
+          adminChatIds: tgAdminChatIds.trim(),
+          webhookSecret: tgSecret.trim(),
+        },
+        currentUser
+      );
+      setTgNotice({
+        msg: `Đã gửi tin nhắn thử tới ${sentTargets} Chat ID của Admin. Hãy kiểm tra Telegram!`,
+        kind: 'ok',
+      });
+    } catch (err) {
+      setTgNotice({
+        msg: err instanceof Error ? err.message : 'Gửi tin nhắn thử thất bại.',
+        kind: 'err',
+      });
+    } finally {
+      setTgTesting(false);
+    }
+  };
+
+  const handleCopyGasCode = async () => {
+    try {
+      await navigator.clipboard.writeText(GAS_SAMPLE_CODE);
+      setCopiedGas(true);
+      window.setTimeout(() => setCopiedGas(false), 2500);
+    } catch {
+      // Ignore clipboard failures in restricted iframes
+    }
+  };
 
   const signedInEmails = React.useMemo(
     () => new Set(users.map((u) => u.email.toLowerCase())),
@@ -711,6 +854,164 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               </tbody>
           </table>
         </div>
+      </section>
+
+      {/* Telegram Bot + Google Apps Script Relay Settings (Admin Only) */}
+      <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+          <div className="flex items-start gap-2.5">
+            <Send className="h-4 w-4 text-blue-700 mt-0.5 shrink-0" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Thông báo Telegram qua Google Apps Script
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tự động báo Admin mọi thay đổi dữ liệu và nhắn riêng cho nhân viên khi được giao việc. Bot Token được giữ bí mật hoàn toàn trong Google Apps Script.
+              </p>
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={tgEnabled}
+              onChange={(e) => setTgEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+            />
+            Bật gửi thông báo Telegram
+          </label>
+        </div>
+
+        <form onSubmit={handleSaveTelegram} className="p-5 space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+            <div className="md:col-span-6">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Webhook URL (Google Apps Script Web App)
+              </label>
+              <input
+                type="url"
+                value={tgWebhookUrl}
+                onChange={(e) => setTgWebhookUrl(e.target.value)}
+                placeholder="https://script.google.com/macros/s/.../exec"
+                maxLength={500}
+                className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Chat ID Admin (nhiều ID ngăn cách dấu phẩy)
+              </label>
+              <input
+                type="text"
+                value={tgAdminChatIds}
+                onChange={(e) => setTgAdminChatIds(e.target.value)}
+                placeholder="VD: 123456789, -100987654"
+                maxLength={300}
+                className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Mã bí mật (Webhook Secret)
+              </label>
+              <input
+                type="text"
+                value={tgSecret}
+                onChange={(e) => setTgSecret(e.target.value)}
+                placeholder="Tùy chọn (khớp Apps Script)"
+                maxLength={120}
+                className="h-10 sm:h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-6 rounded-lg bg-slate-50 px-3.5 py-2.5">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tgNotifyAdmin}
+                onChange={(e) => setTgNotifyAdmin(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              />
+              Báo Admin khi có bất kỳ thay đổi nào (thêm / sửa / xóa / đổi trạng thái)
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tgNotifyMember}
+                onChange={(e) => setTgNotifyMember(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              />
+              Báo nhân viên phụ trách khi giao việc mới / chuyển người phụ trách
+            </label>
+          </div>
+
+          {tgNotice && (
+            <p
+              className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                tgNotice.kind === 'err'
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {tgNotice.msg}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowGasGuide((prev) => !prev)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {showGasGuide ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {showGasGuide ? 'Ẩn mã Google Apps Script' : 'Xem mã Google Apps Script & hướng dẫn'}
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={tgTesting}
+                onClick={handleTestTelegram}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {tgTesting ? 'Đang gửi thử...' : 'Gửi tin nhắn thử'}
+              </button>
+              <button
+                type="submit"
+                disabled={tgSaving}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+              >
+                {tgSaving ? 'Đang lưu...' : 'Lưu cấu hình Telegram'}
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {showGasGuide && (
+          <div className="border-t border-slate-100 bg-slate-50/70 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-700 space-y-1">
+                <p className="font-semibold text-slate-900">Cách cài đặt nhanh trên Google Apps Script (miễn phí):</p>
+                <p>1. Mở <span className="font-mono font-medium">script.new</span> → dán đoạn mã bên dưới vào <span className="font-mono">Code.gs</span>.</p>
+                <p>2. Vào <strong>Project Settings → Script Properties</strong> thêm <span className="font-mono">BOT_TOKEN</span> (từ @BotFather) và <span className="font-mono">WEBHOOK_SECRET</span> (nếu đặt).</p>
+                <p>3. Bấm <strong>Deploy → New deployment → Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>) → dán URL <span className="font-mono">/exec</span> lên ô trên.</p>
+                <p>4. Vào mục <strong>Đội ngũ kế toán</strong> gắn <strong>Telegram Chat ID</strong> cho từng nhân viên (nhắc nhân viên bấm <span className="font-mono">/start</span> với bot trước).</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyGasCode}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer self-start"
+              >
+                {copiedGas ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedGas ? 'Đã sao chép Code.gs' : 'Sao chép mã Code.gs'}
+              </button>
+            </div>
+            <pre className="max-h-72 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3.5 text-[11px] leading-relaxed text-slate-100 font-mono">
+              {GAS_SAMPLE_CODE}
+            </pre>
+          </div>
+        )}
       </section>
     </div>
   );

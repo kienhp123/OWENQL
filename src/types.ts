@@ -57,6 +57,7 @@ export interface Member {
   email: string;
   phone: string;
   color: string;
+  telegramChatId: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -222,4 +223,17 @@ export interface ActivityNotification {
   actorName: string;
   createdAt: string;
   unread: boolean;
+}
+
+export interface TelegramSettings {
+  id: string;
+  enabled: boolean;
+  webhookUrl: string;
+  adminChatIds: string;
+  webhookSecret: string;
+  notifyAdminOnAllChanges: boolean;
+  notifyMemberOnAssign: boolean;
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt: string;
 }

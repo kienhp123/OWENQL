@@ -157,12 +157,17 @@ service cloud.firestore {
       return data.lastSeenAt is timestamp && data.updatedAt is timestamp;
     }
 
+    function isValidTelegramChatId(val) {
+      return val is string && val.size() <= 40 && (val == '' || val.matches('^-?\\d{1,38}$'));
+    }
+
     function isValidMember(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.position is string && data.position.size() >= 1 && data.position.size() <= 120
         && isValidEmail(data.email)
         && data.phone is string && data.phone.size() <= 30
         && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && isValidTelegramChatId(data.telegramChatId)
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -310,6 +315,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTelegramSettings(data) {
+      return data.enabled is bool
+        && isOptionalHttpUrl(data.webhookUrl)
+        && data.adminChatIds is string && data.adminChatIds.size() <= 300
+        && data.webhookSecret is string && data.webhookSecret.size() <= 120
+        && data.notifyAdminOnAllChanges is bool
+        && data.notifyMemberOnAssign is bool
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // /users/{userId} (PII Isolated)
     // -------------------------------------------------------------------------
@@ -410,8 +427,8 @@ service cloud.firestore {
 
       allow create: if isAdmin()
         && isValidId(memberId)
-        && incoming().keys().hasAll(['name', 'position', 'email', 'phone', 'color', 'createdBy', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['name', 'position', 'email', 'phone', 'color', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasAll(['name', 'position', 'email', 'phone', 'color', 'telegramChatId', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['name', 'position', 'email', 'phone', 'color', 'telegramChatId', 'createdBy', 'createdAt', 'updatedAt'])
         && isValidMember(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
@@ -423,7 +440,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'position', 'email', 'phone', 'color', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'position', 'email', 'phone', 'color', 'telegramChatId', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(memberId);
     }
@@ -690,6 +707,31 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['order', 'phase', 'title', 'roleLabel', 'timing', 'description', 'checklist', 'referenceUrl', 'notes', 'updatedBy', 'updatedByName', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(stepId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /settings/{settingId} (Telegram Webhook Relay Settings — Admin write, Member/Admin read)
+    // -------------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if settingId == 'telegram' && isMemberOrAdmin();
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && settingId == 'telegram'
+        && incoming().keys().hasAll(['enabled', 'webhookUrl', 'adminChatIds', 'webhookSecret', 'notifyAdminOnAllChanges', 'notifyMemberOnAssign', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && incoming().keys().hasOnly(['enabled', 'webhookUrl', 'adminChatIds', 'webhookSecret', 'notifyAdminOnAllChanges', 'notifyMemberOnAssign', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && isValidTelegramSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && settingId == 'telegram'
+        && isValidTelegramSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'webhookUrl', 'adminChatIds', 'webhookSecret', 'notifyAdminOnAllChanges', 'notifyMemberOnAssign', 'updatedBy', 'updatedByName', 'updatedAt']);
+
+      allow delete: if isAdmin() && settingId == 'telegram';
     }
   }
 }
