@@ -157,6 +157,21 @@ service cloud.firestore {
       return data.lastSeenAt is timestamp && data.updatedAt is timestamp;
     }
 
+    function isValidPersonalTelegramPrefs(data) {
+      return isValidEmail(data.email)
+        && data.email == request.auth.token.email.lower()
+        && isValidTelegramChatId(data.telegramChatId)
+        && data.sendWeeklyPlan is bool
+        && data.sendWeeklyReport is bool
+        && data.includeFirmSummary is bool
+        && data.muteSelfActions is bool
+        && data.planDay is number && data.planDay >= 0 && data.planDay <= 6
+        && data.planHour is number && data.planHour >= 0 && data.planHour <= 23
+        && data.reportDay is number && data.reportDay >= 0 && data.reportDay <= 6
+        && data.reportHour is number && data.reportHour >= 0 && data.reportHour <= 23
+        && data.updatedAt is timestamp;
+    }
+
     function isValidTelegramChatId(val) {
       return val is string && val.size() <= 40 && (val == '' || val.matches('^-?\\d{1,38}$'));
     }
@@ -370,17 +385,40 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
 
       match /preferences/{prefId} {
-        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(prefId) && (isOwner(userId) || (prefId == 'telegram' && isAdmin()));
         allow list: if false;
-        allow create: if isValidId(userId) && isValidId(prefId) && isOwner(userId)
-          && incoming().keys().hasAll(['lastSeenAt', 'updatedAt'])
-          && incoming().keys().hasOnly(['lastSeenAt', 'updatedAt'])
-          && isValidNotifPrefs(incoming())
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(userId) && isValidId(prefId) && isOwner(userId)
-          && isValidNotifPrefs(incoming())
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'updatedAt']);
+        allow create: if isValidId(userId) && isValidId(prefId) && isOwner(userId) && (
+          (
+            prefId == 'notifications'
+            && incoming().keys().hasAll(['lastSeenAt', 'updatedAt'])
+            && incoming().keys().hasOnly(['lastSeenAt', 'updatedAt'])
+            && isValidNotifPrefs(incoming())
+            && incoming().updatedAt == request.time
+          )
+          || (
+            prefId == 'telegram'
+            && isMemberOrAdmin()
+            && incoming().keys().hasAll(['email', 'telegramChatId', 'sendWeeklyPlan', 'sendWeeklyReport', 'includeFirmSummary', 'muteSelfActions', 'planDay', 'planHour', 'reportDay', 'reportHour', 'updatedAt'])
+            && incoming().keys().hasOnly(['email', 'telegramChatId', 'sendWeeklyPlan', 'sendWeeklyReport', 'includeFirmSummary', 'muteSelfActions', 'planDay', 'planHour', 'reportDay', 'reportHour', 'updatedAt'])
+            && isValidPersonalTelegramPrefs(incoming())
+            && incoming().updatedAt == request.time
+          )
+        );
+        allow update: if isValidId(userId) && isValidId(prefId) && isOwner(userId) && (
+          (
+            prefId == 'notifications'
+            && isValidNotifPrefs(incoming())
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'updatedAt'])
+          )
+          || (
+            prefId == 'telegram'
+            && isMemberOrAdmin()
+            && isValidPersonalTelegramPrefs(incoming())
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'telegramChatId', 'sendWeeklyPlan', 'sendWeeklyReport', 'includeFirmSummary', 'muteSelfActions', 'planDay', 'planHour', 'reportDay', 'reportHour', 'updatedAt'])
+          )
+        );
         allow delete: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
       }
     }

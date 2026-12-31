@@ -237,3 +237,18 @@ export interface TelegramSettings {
   updatedByName: string;
   updatedAt: string;
 }
+
+export interface PersonalTelegramPrefs {
+  id: string; // 'telegram'
+  email: string;
+  telegramChatId: string;
+  sendWeeklyPlan: boolean;
+  sendWeeklyReport: boolean;
+  includeFirmSummary: boolean;
+  muteSelfActions: boolean;
+  planDay: number; // 0 = CN, 1 = T2 ... 6 = T7
+  planHour: number; // 0..23
+  reportDay: number; // 0..6
+  reportHour: number; // 0..23
+  updatedAt: string;
+}

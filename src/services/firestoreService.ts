@@ -28,6 +28,7 @@ import {
   Contract,
   Invoice,
   Member,
+  PersonalTelegramPrefs,
   TaskStatus,
   TaskTemplate,
   TaxRecord,
@@ -39,6 +40,7 @@ import {
 import {
   BulkGeneratedTaskSummaryItem,
   DEFAULT_TELEGRAM_SETTINGS,
+  makeDefaultPersonalTelegramPrefs,
 } from './telegramService';
 import {
   computeTemplateDueDate,
@@ -1103,28 +1105,31 @@ export async function saveTask(
   id?: string,
   isAdmin = false
 ) {
-  const docId =
-    id || `tk_${payload.clientId}_${payload.periodKey.replace('-', '')}_s${payload.stepOrder}`;
+  const cleanCid = payload.clientId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  const cleanPeriodKey = payload.periodKey.trim();
+  const uniqueSuffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const docId = id || `tk_${cleanCid}_${cleanPeriodKey.replace('-', '')}_m_${uniqueSuffix}`;
   const path = `tasks/${docId}`;
   try {
     const completedAt = payload.completedAt
-      ? clampStr(payload.completedAt, 20)
+      ? clampStr(payload.completedAt.trim(), 20)
       : payload.status === 'Hoàn thành'
       ? getTodayStr()
       : '';
     const waitingCustomer = payload.status === 'Chờ khách' ? true : Boolean(payload.waitingCustomer);
+    const cleanStepOrder = clampNum(Math.round(Number(payload.stepOrder) || 1), 1, 50);
     if (id) {
       const updatePayload: Record<string, unknown> = {
-        periodKey: payload.periodKey,
-        stepOrder: clampNum(payload.stepOrder, 1, 50),
-        taskCode: clampStr(payload.taskCode, 40),
-        title: clampStr(payload.title, 240),
-        cycleLabel: clampStr(payload.cycleLabel, 80),
+        periodKey: cleanPeriodKey,
+        stepOrder: cleanStepOrder,
+        taskCode: clampStr(payload.taskCode.trim(), 40),
+        title: clampStr(payload.title.trim(), 240),
+        cycleLabel: clampStr(payload.cycleLabel.trim(), 80),
         dependsOnSteps: (payload.dependsOnSteps || []).slice(0, 5),
         status: payload.status,
         waitingCustomer,
         priority: payload.priority,
-        dueDate: clampStr(payload.dueDate, 20),
+        dueDate: clampStr(payload.dueDate.trim(), 20),
         notes: clampStr(payload.notes, 2000),
         completedAt,
         updatedAt: serverTimestamp(),
@@ -1136,12 +1141,12 @@ export async function saveTask(
     } else {
       await setDoc(doc(db, 'tasks', docId), {
         clientId: payload.clientId,
-        periodKey: payload.periodKey,
-        stepOrder: clampNum(payload.stepOrder, 1, 50),
-        taskCode: clampStr(payload.taskCode, 40),
-        title: clampStr(payload.title, 240),
-        cycleLabel: clampStr(payload.cycleLabel, 80),
-        dueDate: clampStr(payload.dueDate, 20),
+        periodKey: cleanPeriodKey,
+        stepOrder: cleanStepOrder,
+        taskCode: clampStr(payload.taskCode.trim(), 40),
+        title: clampStr(payload.title.trim(), 240),
+        cycleLabel: clampStr(payload.cycleLabel.trim(), 80),
+        dueDate: clampStr(payload.dueDate.trim(), 20),
         assigneeId: clampStr(payload.assigneeId, 128),
         priority: payload.priority,
         status: payload.status,
@@ -2113,6 +2118,81 @@ export async function saveTelegramSettings(
       notifyMemberOnAssign: Boolean(payload.notifyMemberOnAssign),
       updatedBy: actor.uid,
       updatedByName: clampStr(actor.name, 120),
+      updatedAt: serverTimestamp(),
+    };
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, clean);
+    } else {
+      await setDoc(ref, clean);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Per-Account Personal Telegram & Weekly Schedule Preferences
+// ---------------------------------------------------------------------------
+export function subscribePersonalTelegramPrefs(
+  uid: string,
+  email: string,
+  onData: (prefs: PersonalTelegramPrefs) => void,
+  onError?: (err: Error) => void
+) {
+  if (!uid) {
+    onData(makeDefaultPersonalTelegramPrefs(email));
+    return () => {};
+  }
+  const ref = doc(db, 'users', uid, 'preferences', 'telegram');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(makeDefaultPersonalTelegramPrefs(email));
+        return;
+      }
+      const x = snap.data();
+      onData({
+        id: snap.id,
+        email: String(x.email || email).toLowerCase(),
+        telegramChatId: String(x.telegramChatId || ''),
+        sendWeeklyPlan: Boolean(x.sendWeeklyPlan),
+        sendWeeklyReport: Boolean(x.sendWeeklyReport),
+        includeFirmSummary: x.includeFirmSummary !== false,
+        muteSelfActions: Boolean(x.muteSelfActions),
+        planDay: Math.min(6, Math.max(0, Number(x.planDay ?? 1))),
+        planHour: Math.min(23, Math.max(0, Number(x.planHour ?? 8))),
+        reportDay: Math.min(6, Math.max(0, Number(x.reportDay ?? 5))),
+        reportHour: Math.min(23, Math.max(0, Number(x.reportHour ?? 17))),
+        updatedAt: tsToIso(x.updatedAt),
+      });
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, `users/${uid}/preferences/telegram`);
+    }
+  );
+}
+
+export async function savePersonalTelegramPrefs(
+  actor: AuthUser,
+  payload: Omit<PersonalTelegramPrefs, 'id' | 'email' | 'updatedAt'>
+) {
+  const path = `users/${actor.uid}/preferences/telegram`;
+  const ref = doc(db, 'users', actor.uid, 'preferences', 'telegram');
+  try {
+    const clean = {
+      email: actor.email.trim().toLowerCase(),
+      telegramChatId: clampStr(payload.telegramChatId, 40).replace(/\s+/g, ''),
+      sendWeeklyPlan: Boolean(payload.sendWeeklyPlan),
+      sendWeeklyReport: Boolean(payload.sendWeeklyReport),
+      includeFirmSummary: Boolean(payload.includeFirmSummary),
+      muteSelfActions: Boolean(payload.muteSelfActions),
+      planDay: clampNum(Math.round(payload.planDay), 0, 6),
+      planHour: clampNum(Math.round(payload.planHour), 0, 23),
+      reportDay: clampNum(Math.round(payload.reportDay), 0, 6),
+      reportHour: clampNum(Math.round(payload.reportHour), 0, 23),
       updatedAt: serverTimestamp(),
     };
     const snap = await getDoc(ref);

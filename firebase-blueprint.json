@@ -25,6 +25,25 @@
       },
       "required": ["lastSeenAt", "updatedAt"]
     },
+    "PersonalTelegramPrefs": {
+      "title": "PersonalTelegramPrefs",
+      "description": "Per-account Telegram Chat ID and automated weekly plan/report schedule.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "telegramChatId": { "type": "string", "maxLength": 40, "pattern": "^(|-?\\d{1,38})$" },
+        "sendWeeklyPlan": { "type": "boolean" },
+        "sendWeeklyReport": { "type": "boolean" },
+        "includeFirmSummary": { "type": "boolean" },
+        "muteSelfActions": { "type": "boolean" },
+        "planDay": { "type": "number" },
+        "planHour": { "type": "number" },
+        "reportDay": { "type": "number" },
+        "reportHour": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "telegramChatId", "sendWeeklyPlan", "sendWeeklyReport", "includeFirmSummary", "muteSelfActions", "planDay", "planHour", "reportDay", "reportHour", "updatedAt"]
+    },
     "TeamMember": {
       "title": "TeamMember",
       "description": "Accountant or team member assignable to client companies and tasks.",
@@ -264,7 +283,7 @@
     },
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserNotificationPrefs" },
-      "description": "Per-user unread activity watermark preferences."
+      "description": "Per-user preferences: 'notifications' (UserNotificationPrefs) and 'telegram' (PersonalTelegramPrefs)."
     },
     "/members/{memberId}": {
       "schema": { "$ref": "#/entities/TeamMember" },

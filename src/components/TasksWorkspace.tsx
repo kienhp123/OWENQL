@@ -117,6 +117,31 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     });
   }, [periodTasks, visibleClients, statusFilter]);
 
+  const splitClientTasks = (cTasks: AccountingTask[]) => {
+    const matchedIds = new Set<string>();
+    const byStep = new Map<number, AccountingTask>();
+    for (const tpl of stepHeaders) {
+      const candidates = cTasks.filter((t) => t.stepOrder === tpl.stepOrder);
+      if (candidates.length > 0) {
+        const preferred =
+          candidates.find((t) => !t.id.includes('_m_')) || candidates[0];
+        byStep.set(tpl.stepOrder, preferred);
+        matchedIds.add(preferred.id);
+      }
+    }
+    const extraTasks = cTasks
+      .filter((t) => !matchedIds.has(t.id))
+      .sort((a, b) => a.stepOrder - b.stepOrder || (a.dueDate || '').localeCompare(b.dueDate || ''));
+    return { byStep, extraTasks };
+  };
+
+  const hasAnyExtraTasks = useMemo(() => {
+    return visibleClients.some((c) => {
+      const cTasks = periodTasks.filter((t) => t.clientId === c.id);
+      return splitClientTasks(cTasks).extraTasks.length > 0;
+    });
+  }, [visibleClients, periodTasks, stepHeaders]);
+
   const handleExport = () => {
     const headers = [
       'Doanh nghiệp',
@@ -261,6 +286,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
             ) : (
               visibleClients.map((client) => {
                 const cTasks = periodTasks.filter((t) => t.clientId === client.id);
+                const { byStep, extraTasks } = splitClientTasks(cTasks);
                 const applicable = cTasks.filter((t) => t.status !== 'Không áp dụng');
                 const doneCount = applicable.filter((t) => t.status === 'Hoàn thành').length;
                 const overdueCount = applicable.filter((t) => isTaskOverdue(t)).length;
@@ -294,10 +320,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       </div>
                     </div>
 
-                    {/* Quick 7-step Grid */}
+                    {/* Quick step Grid */}
                     <div className="grid grid-cols-4 gap-1.5">
                       {stepHeaders.map((tpl) => {
-                        const task = cTasks.find((t) => t.stepOrder === tpl.stepOrder);
+                        const task = byStep.get(tpl.stepOrder);
                         if (!task) {
                           return (
                             <div
@@ -333,59 +359,65 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                         onClick={() => toggleClientExpand(client.id)}
                         className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center text-xs font-semibold text-blue-700 hover:bg-slate-50 cursor-pointer"
                       >
-                        {isExpanded ? 'Thu gọn' : 'Chi tiết'}
+                        {isExpanded
+                          ? 'Thu gọn'
+                          : extraTasks.length > 0
+                          ? `Chi tiết (+${extraTasks.length})`
+                          : 'Chi tiết'}
                       </button>
                     </div>
 
                     {isExpanded && cTasks.length > 0 && (
                       <div className="space-y-2 pt-2 border-t border-slate-100">
-                        {stepHeaders.map((tpl) => {
-                          const task = cTasks.find((t) => t.stepOrder === tpl.stepOrder);
-                          if (!task) return null;
-                          const overdue = isTaskOverdue(task);
-                          return (
-                            <div
-                              key={tpl.stepOrder}
-                              className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => onEditTask(task)}
-                                  className="text-left text-sm font-semibold text-slate-900 hover:text-blue-700 cursor-pointer"
-                                >
-                                  {task.stepOrder}. {task.title}
-                                </button>
-                                <span
-                                  className={`font-mono text-xs tabular-nums shrink-0 ${
-                                    overdue ? 'font-semibold text-red-600' : 'text-slate-500'
-                                  }`}
-                                >
-                                  {formatDateVN(task.dueDate).slice(0, 5)}
-                                </span>
+                        {stepHeaders
+                          .map((tpl) => byStep.get(tpl.stepOrder))
+                          .filter((t): t is AccountingTask => Boolean(t))
+                          .concat(extraTasks)
+                          .map((task) => {
+                            const overdue = isTaskOverdue(task);
+                            return (
+                              <div
+                                key={task.id}
+                                className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditTask(task)}
+                                    className="text-left text-sm font-semibold text-slate-900 hover:text-blue-700 cursor-pointer"
+                                  >
+                                    {task.stepOrder}. {task.title}
+                                  </button>
+                                  <span
+                                    className={`font-mono text-xs tabular-nums shrink-0 ${
+                                      overdue ? 'font-semibold text-red-600' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {formatDateVN(task.dueDate).slice(0, 5)}
+                                  </span>
+                                </div>
+                                {canEdit ? (
+                                  <select
+                                    value={task.status}
+                                    onChange={(e) =>
+                                      onQuickStatusChange(task, e.target.value as TaskStatus)
+                                    }
+                                    className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
+                                  >
+                                    {TASK_STATUSES.map((st) => (
+                                      <option key={st} value={st} className="text-slate-900">
+                                        {st}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
+                                    {task.status}
+                                  </span>
+                                )}
                               </div>
-                              {canEdit ? (
-                                <select
-                                  value={task.status}
-                                  onChange={(e) =>
-                                    onQuickStatusChange(task, e.target.value as TaskStatus)
-                                  }
-                                  className={`h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold focus:border-blue-600 focus:outline-none ${TASK_STATUS_STYLE[task.status]}`}
-                                >
-                                  {TASK_STATUSES.map((st) => (
-                                    <option key={st} value={st} className="text-slate-900">
-                                      {st}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                <span className={`text-xs font-semibold ${TASK_STATUS_STYLE[task.status]}`}>
-                                  {task.status}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
                     )}
                   </div>
@@ -414,13 +446,21 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       </div>
                     </th>
                   ))}
+                  {hasAnyExtraTasks && (
+                    <th className="py-3 px-2.5 text-center font-semibold min-w-[150px] border-l border-slate-200">
+                      <div className="text-slate-900 whitespace-nowrap">Phát sinh / Bổ sung</div>
+                      <div className="mt-0.5 font-normal text-[10px] text-slate-400">
+                        Ngoài đầu việc mẫu
+                      </div>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleClients.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={stepHeaders.length + 1}
+                      colSpan={stepHeaders.length + 1 + (hasAnyExtraTasks ? 1 : 0)}
                       className="px-5 py-10 text-center text-sm text-slate-500"
                     >
                       Không có doanh nghiệp nào khớp bộ lọc.
@@ -429,6 +469,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                 ) : (
                   visibleClients.map((client) => {
                     const cTasks = periodTasks.filter((t) => t.clientId === client.id);
+                    const { byStep, extraTasks } = splitClientTasks(cTasks);
                     return (
                       <tr key={client.id} className="hover:bg-slate-50/60 transition-colors">
                         <td className="sticky left-0 z-10 bg-white py-3 pl-4 pr-3 border-r border-slate-100">
@@ -445,7 +486,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                           </div>
                         </td>
                         {stepHeaders.map((tpl) => {
-                          const task = cTasks.find((t) => t.stepOrder === tpl.stepOrder);
+                          const task = byStep.get(tpl.stepOrder);
                           if (!task) {
                             return (
                               <td key={tpl.stepOrder} className="py-2.5 px-2 text-center">
@@ -495,6 +536,38 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             </td>
                           );
                         })}
+                        {hasAnyExtraTasks && (
+                          <td className="py-2.5 px-2 align-middle border-l border-slate-100">
+                            {extraTasks.length === 0 ? (
+                              <div className="text-center text-[11px] text-slate-300">—</div>
+                            ) : (
+                              <div className="space-y-1">
+                                {extraTasks.map((et) => {
+                                  const overdue = isTaskOverdue(et);
+                                  return (
+                                    <button
+                                      key={et.id}
+                                      type="button"
+                                      onClick={() => onEditTask(et)}
+                                      className={`w-full rounded-md px-2 py-1 text-left transition-colors cursor-pointer ${TASK_STATUS_BG[et.status]} hover:ring-1 hover:ring-slate-300`}
+                                      title={`${et.title} · Hạn ${formatDateVN(et.dueDate)}`}
+                                    >
+                                      <div className="truncate font-semibold max-w-[145px]">
+                                        {et.title}
+                                      </div>
+                                      <div className="flex items-center justify-between gap-1 text-[10px] opacity-80 font-mono">
+                                        <span>{MATRIX_SHORT_CODE[et.status]}</span>
+                                        <span className={overdue ? 'font-bold text-red-600' : ''}>
+                                          {et.dueDate ? `${et.dueDate.slice(8, 10)}/${et.dueDate.slice(5, 7)}` : '—'}
+                                        </span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })

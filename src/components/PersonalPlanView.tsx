@@ -11,6 +11,7 @@ import {
   Megaphone,
   Phone,
   Save,
+  Send,
 } from 'lucide-react';
 import {
   AccountingTask,
@@ -71,6 +72,7 @@ interface PersonalPlanViewProps {
   onEditTask: (task: AccountingTask) => void;
   onSelectClient: (clientId: string) => void;
   onAddOrEditTax: (clientId: string, existing?: TaxRecord) => void;
+  onOpenPersonalSettings?: () => void;
 }
 
 const KANBAN_SHORT: Record<TaskStatus, string> = {
@@ -136,6 +138,7 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
   onEditTask,
   onSelectClient,
   onAddOrEditTax,
+  onOpenPersonalSettings,
 }) => {
   const myMember = useMemo(
     () =>
@@ -803,6 +806,16 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               className="h-10 sm:h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
               Tuần này
+            </button>
+          )}
+          {canEditTasks && onOpenPersonalSettings && (
+            <button
+              type="button"
+              onClick={onOpenPersonalSettings}
+              className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              <Send className="h-3.5 w-3.5 text-blue-700" />
+              Lịch gửi Telegram
             </button>
           )}
         </div>

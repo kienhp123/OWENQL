@@ -9,6 +9,7 @@ import {
   Landmark,
   LayoutDashboard,
   LogOut,
+  Settings,
   ShieldCheck,
   UserCheck,
   Users,
@@ -22,6 +23,7 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onNavigate: (section: NavSection, clientId?: string | null) => void;
+  onOpenPersonalSettings: () => void;
   onSignOut: () => void;
 }
 
@@ -37,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
   onNavigate,
+  onOpenPersonalSettings,
   onSignOut,
 }) => {
   const isAdmin = currentUser.role === 'admin';
@@ -163,14 +166,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {ROLE_TEXT[currentUser.role]}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            title="Đăng xuất"
-            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0 cursor-pointer"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {currentUser.role !== 'viewer' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMobile();
+                  onOpenPersonalSettings();
+                }}
+                title="Cài đặt cá nhân & Báo cáo tuần Telegram"
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Đăng xuất"
+              className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

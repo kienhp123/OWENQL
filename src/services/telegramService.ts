@@ -3,9 +3,12 @@ import {
   AuthUser,
   ClientCompany,
   Member,
+  PersonalTelegramPrefs,
   TaskStatus,
   TelegramSettings,
+  WeeklyPlan,
 } from '../types';
+import { formatDateVN, getISOWeekStartDate, pad2 } from '../utils/accounting';
 
 export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
   id: 'telegram',
@@ -20,15 +23,40 @@ export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
   updatedAt: '',
 };
 
+export function makeDefaultPersonalTelegramPrefs(email = ''): PersonalTelegramPrefs {
+  return {
+    id: 'telegram',
+    email: email.trim().toLowerCase(),
+    telegramChatId: '',
+    sendWeeklyPlan: false,
+    sendWeeklyReport: false,
+    includeFirmSummary: true,
+    muteSelfActions: false,
+    planDay: 1, // Thứ 2
+    planHour: 8, // 08:00
+    reportDay: 5, // Thứ 6
+    reportHour: 17, // 17:00
+    updatedAt: '',
+  };
+}
+
 export const GAS_SAMPLE_CODE = `// Dán toàn bộ mã này vào Google Apps Script (Code.gs)
-// Vào Cài đặt dự án (Project Settings) -> Thuộc tính tập lệnh (Script Properties), thêm:
-//   1. BOT_TOKEN       = Token bot từ @BotFather (VD: 123456:ABC-DEF...)
-//   2. WEBHOOK_SECRET  = Chuỗi bí mật tự đặt (khớp với ô Mã bí mật trong app, có thể bỏ trống)
+// Vào Project Settings -> Script Properties, thêm các khóa sau:
+//   [Bắt buộc để gửi tin nhắn]
+//   1. BOT_TOKEN             = Token bot từ @BotFather (VD: 123456:ABC-DEF...)
+//   2. WEBHOOK_SECRET        = Chuỗi bí mật tự đặt (khớp với ô Mã bí mật trong app, có thể bỏ trống)
+//   [Thêm 4 khóa sau để bật TỰ ĐỘNG GỬI KẾ HOẠCH TUẦN & BÁO CÁO TUẦN từ Firestore]
+//   3. FIREBASE_PROJECT_ID   = sound-mariner-vdrm3
+//   4. FIRESTORE_DATABASE_ID = ai-studio-8090d7fa-662c-4be8-8b41-2377bcb460f7
+//   5. SA_CLIENT_EMAIL       = client_email trong file JSON của Service Account
+//   6. SA_PRIVATE_KEY        = private_key trong file JSON của Service Account (giữ nguyên \\n)
+//
+// Cài lịch chạy tự động: vào menu Triggers (hình đồng hồ) -> Add Trigger:
+//   - Function: runHourlyDigestTrigger
+//   - Event source: Time-driven -> Hour timer -> Every hour
 
 function doGet() {
-  return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: 'OWEN Telegram Relay' }))
-    .setMimeType(ContentService.MimeType.JSON);
+  return jsonOut({ ok: true, service: 'OWEN Telegram Relay & Weekly Digest' });
 }
 
 function doPost(e) {
@@ -56,29 +84,405 @@ function doPost(e) {
       var chatId = String((item && item.chatId) || '').trim();
       var text = String((item && item.text) || '').trim();
       if (!chatId || !text) continue;
-
-      var url = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendMessage';
-      var res = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        muteHttpExceptions: true,
-        payload: JSON.stringify({
-          chat_id: chatId,
-          text: text,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        }),
-      });
-
-      if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
-        sent++;
-      }
+      if (sendTelegramMessage_(botToken, chatId, text)) sent++;
     }
 
     return jsonOut({ ok: true, sent: sent });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
   }
+}
+
+// Chạy mỗi giờ qua Trigger: tự kiểm tra ai đặt lịch gửi Kế hoạch / Báo cáo tuần vào giờ này
+function runHourlyDigestTrigger() {
+  processScheduledDigests_({ forceMode: null });
+}
+
+// Chạy thử bằng tay ngay trong trình soạn thảo Apps Script
+function testSendWeeklyPlanNow() {
+  processScheduledDigests_({ forceMode: 'plan' });
+}
+
+function testSendWeeklyReportNow() {
+  processScheduledDigests_({ forceMode: 'report' });
+}
+
+function processScheduledDigests_(opts) {
+  var props = PropertiesService.getScriptProperties();
+  var botToken = (props.getProperty('BOT_TOKEN') || '').trim();
+  if (!botToken) throw new Error('Thiếu BOT_TOKEN trong Script Properties');
+
+  var token = getFirestoreAccessToken_(props);
+  var projectId = (props.getProperty('FIREBASE_PROJECT_ID') || 'sound-mariner-vdrm3').trim();
+  var dbId = (props.getProperty('FIRESTORE_DATABASE_ID') || 'ai-studio-8090d7fa-662c-4be8-8b41-2377bcb460f7').trim();
+  var baseUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(projectId) +
+    '/databases/' + encodeURIComponent(dbId) + '/documents';
+
+  var vnNow = getVietnamNowInfo_();
+  var users = listCollection_(token, baseUrl, 'users');
+  var members = listCollection_(token, baseUrl, 'members');
+  var clients = listCollection_(token, baseUrl, 'clients');
+  var tasks = listCollection_(token, baseUrl, 'tasks');
+  var weeklyPlans = listCollection_(token, baseUrl, 'weeklyPlans');
+
+  var memberByEmail = {};
+  for (var m = 0; m < members.length; m++) {
+    var mb = members[m];
+    if (mb.email) memberByEmail[String(mb.email).toLowerCase()] = mb;
+  }
+
+  var clientMap = {};
+  for (var c = 0; c < clients.length; c++) {
+    clientMap[clients[c].__id] = clients[c];
+  }
+
+  var forceMode = opts && opts.forceMode ? opts.forceMode : null;
+
+  for (var u = 0; u < users.length; u++) {
+    var user = users[u];
+    if (!user.active) continue;
+    var uid = user.uid || user.__id;
+    var prefs = getDocument_(token, baseUrl, 'users/' + uid + '/preferences/telegram');
+    if (!prefs) continue;
+
+    var userEmail = String(user.email || prefs.email || '').toLowerCase();
+    var linkedMember = memberByEmail[userEmail] || null;
+    var chatId = String(prefs.telegramChatId || (linkedMember ? linkedMember.telegramChatId : '') || '').trim();
+    if (!/^-?\\d{1,38}$/.test(chatId)) continue;
+
+    var shouldSendPlan = forceMode === 'plan'
+      ? Boolean(prefs.sendWeeklyPlan)
+      : (!forceMode && Boolean(prefs.sendWeeklyPlan) && Number(prefs.planDay) === vnNow.day && Number(prefs.planHour) === vnNow.hour);
+
+    if (shouldSendPlan) {
+      var planFlag = 'digest_' + vnNow.weekKey + '_plan_' + uid;
+      if (forceMode || !props.getProperty(planFlag)) {
+        var planText = buildWeeklyPlanText_(user, linkedMember, prefs, vnNow, weeklyPlans, tasks, clients, clientMap);
+        if (sendTelegramMessage_(botToken, chatId, planText) && !forceMode) {
+          props.setProperty(planFlag, vnNow.todayStr);
+        }
+      }
+    }
+
+    var shouldSendReport = forceMode === 'report'
+      ? Boolean(prefs.sendWeeklyReport)
+      : (!forceMode && Boolean(prefs.sendWeeklyReport) && Number(prefs.reportDay) === vnNow.day && Number(prefs.reportHour) === vnNow.hour);
+
+    if (shouldSendReport) {
+      var reportFlag = 'digest_' + vnNow.weekKey + '_report_' + uid;
+      if (forceMode || !props.getProperty(reportFlag)) {
+        var reportText = buildWeeklyReportText_(user, linkedMember, prefs, vnNow, tasks, clients, clientMap, members);
+        if (sendTelegramMessage_(botToken, chatId, reportText) && !forceMode) {
+          props.setProperty(reportFlag, vnNow.todayStr);
+        }
+      }
+    }
+  }
+}
+
+function buildWeeklyPlanText_(user, member, prefs, vnNow, weeklyPlans, tasks, clients, clientMap) {
+  var userEmail = String(user.email || '').toLowerCase();
+  var memberId = member ? member.__id : '';
+  var generalPlan = null;
+  var personalPlan = null;
+
+  for (var i = 0; i < weeklyPlans.length; i++) {
+    var p = weeklyPlans[i];
+    if (p.weekKey !== vnNow.weekKey) continue;
+    if (p.scope === 'general') generalPlan = p;
+    if (p.scope === 'member' && ((memberId && p.memberId === memberId) || String(p.ownerEmail || '').toLowerCase() === userEmail)) {
+      personalPlan = p;
+    }
+  }
+
+  var scopedTasks = filterTasksForUser_(user, memberId, tasks, clientMap);
+  var overdue = [];
+  var dueThisWeek = [];
+  for (var t = 0; t < scopedTasks.length; t++) {
+    var tk = scopedTasks[t];
+    if (tk.status === 'Hoàn thành' || tk.status === 'Không áp dụng') continue;
+    if (tk.dueDate && tk.dueDate < vnNow.todayStr) overdue.push(tk);
+    else if (tk.dueDate && tk.dueDate >= vnNow.weekStart && tk.dueDate <= vnNow.weekEnd) dueThisWeek.push(tk);
+  }
+
+  var lines = [
+    '📅 <b>[KẾ HOẠCH TUẦN ' + esc_(vnNow.weekKey) + ']</b>',
+    '• Xin chào <b>' + esc_(user.name || userEmail) + '</b> (' + esc_(vnNow.weekRangeLabel) + ')',
+  ];
+
+  if (generalPlan && (generalPlan.focus || generalPlan.goals)) {
+    lines.push('');
+    lines.push('📢 <b>Chỉ đạo chung tuần này:</b>');
+    if (generalPlan.focus) lines.push('  • Trọng tâm: ' + esc_(String(generalPlan.focus).slice(0, 260)));
+    if (generalPlan.goals) lines.push('  • Mục tiêu: ' + esc_(String(generalPlan.goals).slice(0, 260)));
+  }
+
+  if (personalPlan && (personalPlan.focus || personalPlan.goals || personalPlan.blockers)) {
+    lines.push('');
+    lines.push('📝 <b>Kế hoạch cá nhân bạn đã ghi:</b>');
+    if (personalPlan.focus) lines.push('  • Trọng tâm: ' + esc_(String(personalPlan.focus).slice(0, 260)));
+    if (personalPlan.goals) lines.push('  • Mục tiêu: ' + esc_(String(personalPlan.goals).slice(0, 260)));
+    if (personalPlan.blockers) lines.push('  • Lưu ý/Khó khăn: ' + esc_(String(personalPlan.blockers).slice(0, 220)));
+  }
+
+  lines.push('');
+  lines.push('📌 <b>Đầu việc cần chú ý:</b> ' + overdue.length + ' quá hạn · ' + dueThisWeek.length + ' đến hạn trong tuần');
+
+  var topList = overdue.concat(dueThisWeek).slice(0, 8);
+  for (var j = 0; j < topList.length; j++) {
+    var item = topList[j];
+    var cName = clientMap[item.clientId] ? clientMap[item.clientId].name : 'DN';
+    var tag = item.dueDate < vnNow.todayStr ? '⚠️ Quá hạn' : '🕒 Hạn ' + fmtVN_(item.dueDate);
+    lines.push('  - [' + tag + '] <b>' + esc_(cName) + '</b>: B' + item.stepOrder + ' ' + esc_(item.title));
+  }
+
+  if (user.role === 'admin' && prefs.includeFirmSummary) {
+    lines.push('');
+    lines.push('🏢 <b>Tổng quan toàn công ty:</b> ' + clients.filter(function (c) { return c.status === 'active'; }).length + ' DN đang hoạt động.');
+  }
+
+  return lines.join('\\n');
+}
+
+function buildWeeklyReportText_(user, member, prefs, vnNow, tasks, clients, clientMap, members) {
+  var memberId = member ? member.__id : '';
+  var scopedTasks = filterTasksForUser_(user, memberId, tasks, clientMap);
+
+  var doneInWeek = 0;
+  var dueOpen = 0;
+  var overdue = 0;
+  var waiting = 0;
+  for (var t = 0; t < scopedTasks.length; t++) {
+    var tk = scopedTasks[t];
+    if (tk.status === 'Không áp dụng') continue;
+    if (tk.status === 'Hoàn thành') {
+      if (tk.completedAt && tk.completedAt >= vnNow.weekStart && tk.completedAt <= vnNow.weekEnd) doneInWeek++;
+      continue;
+    }
+    if (tk.status === 'Chờ khách' || tk.waitingCustomer) waiting++;
+    if (tk.dueDate && tk.dueDate < vnNow.todayStr) overdue++;
+    else if (tk.dueDate && tk.dueDate >= vnNow.weekStart && tk.dueDate <= vnNow.weekEnd) dueOpen++;
+  }
+
+  var lines = [
+    '📊 <b>[BÁO CÁO TUẦN ' + esc_(vnNow.weekKey) + ']</b>',
+    '• Tài khoản: <b>' + esc_(user.name || user.email) + '</b> (' + esc_(vnNow.weekRangeLabel) + ')',
+    '• Hoàn thành trong tuần: <b>' + doneInWeek + '</b> việc',
+    '• Đến hạn tuần chưa xong: <b>' + dueOpen + '</b> việc',
+    '• Đang quá hạn: <b>' + overdue + '</b> việc · Chờ khách: <b>' + waiting + '</b> việc',
+  ];
+
+  if (user.role === 'admin' && prefs.includeFirmSummary) {
+    var memberMap = {};
+    for (var m = 0; m < members.length; m++) memberMap[members[m].__id] = members[m].name;
+
+    var overdueByMember = {};
+    for (var i = 0; i < tasks.length; i++) {
+      var allTk = tasks[i];
+      if (allTk.status === 'Hoàn thành' || allTk.status === 'Không áp dụng') continue;
+      if (allTk.dueDate && allTk.dueDate < vnNow.todayStr) {
+        var ownerName = memberMap[allTk.assigneeId] || 'Chưa phân công';
+        overdueByMember[ownerName] = (overdueByMember[ownerName] || 0) + 1;
+      }
+    }
+    var keys = Object.keys(overdueByMember);
+    lines.push('');
+    lines.push('🏢 <b>Quá hạn theo nhân sự (Toàn công ty):</b>');
+    if (keys.length === 0) {
+      lines.push('  ✅ Không có đầu việc quá hạn nào.');
+    } else {
+      for (var k = 0; k < keys.length; k++) {
+        lines.push('  • ' + esc_(keys[k]) + ': <b>' + overdueByMember[keys[k]] + '</b> việc quá hạn');
+      }
+    }
+  }
+
+  return lines.join('\\n');
+}
+
+function filterTasksForUser_(user, memberId, tasks, clientMap) {
+  if (user.role === 'admin') return tasks;
+  if (!memberId) return [];
+  var out = [];
+  for (var i = 0; i < tasks.length; i++) {
+    var t = tasks[i];
+    var c = clientMap[t.clientId];
+    if (t.assigneeId === memberId || (c && c.assigneeId === memberId)) out.push(t);
+  }
+  return out;
+}
+
+function sendTelegramMessage_(botToken, chatId, text) {
+  var url = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendMessage';
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      chat_id: chatId,
+      text: text,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    }),
+  });
+  return res.getResponseCode() >= 200 && res.getResponseCode() < 300;
+}
+
+function getFirestoreAccessToken_(props) {
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get('fs_access_token');
+  if (cached) return cached;
+
+  var clientEmail = (props.getProperty('SA_CLIENT_EMAIL') || '').trim();
+  var privateKey = (props.getProperty('SA_PRIVATE_KEY') || '').replace(/\\\\n/g, '\\n').trim();
+  if (!clientEmail || !privateKey) {
+    throw new Error('Thiếu SA_CLIENT_EMAIL hoặc SA_PRIVATE_KEY trong Script Properties');
+  }
+
+  var nowSec = Math.floor(Date.now() / 1000);
+  var header = b64Url_(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  var claim = b64Url_(JSON.stringify({
+    iss: clientEmail,
+    scope: 'https://www.googleapis.com/auth/datastore',
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: nowSec + 3600,
+    iat: nowSec,
+  }));
+  var signingInput = header + '.' + claim;
+  var sigBytes = Utilities.computeRsaSha256Signature(signingInput, privateKey);
+  var jwt = signingInput + '.' + Utilities.base64EncodeWebSafe(sigBytes).replace(/=+$/, '');
+
+  var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
+    method: 'post',
+    muteHttpExceptions: true,
+    payload: {
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    },
+  });
+  var json = JSON.parse(res.getContentText() || '{}');
+  if (!json.access_token) {
+    throw new Error('Không lấy được OAuth token: ' + res.getContentText());
+  }
+  cache.put('fs_access_token', json.access_token, 3000);
+  return json.access_token;
+}
+
+function listCollection_(token, baseUrl, collectionName) {
+  var docs = [];
+  var pageToken = '';
+  do {
+    var url = baseUrl + '/' + collectionName + '?pageSize=300' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+    var res = UrlFetchApp.fetch(url, {
+      headers: { Authorization: 'Bearer ' + token },
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() >= 400) break;
+    var body = JSON.parse(res.getContentText() || '{}');
+    var items = body.documents || [];
+    for (var i = 0; i < items.length; i++) docs.push(unwrapFirestoreDoc_(items[i]));
+    pageToken = body.nextPageToken || '';
+  } while (pageToken);
+  return docs;
+}
+
+function getDocument_(token, baseUrl, docPath) {
+  var res = UrlFetchApp.fetch(baseUrl + '/' + docPath, {
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) return null;
+  return unwrapFirestoreDoc_(JSON.parse(res.getContentText()));
+}
+
+function unwrapFirestoreDoc_(doc) {
+  var parts = String(doc.name || '').split('/');
+  var out = { __id: parts[parts.length - 1] };
+  var fields = doc.fields || {};
+  var keys = Object.keys(fields);
+  for (var i = 0; i < keys.length; i++) {
+    out[keys[i]] = unwrapVal_(fields[keys[i]]);
+  }
+  return out;
+}
+
+function unwrapVal_(v) {
+  if (!v) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) {
+    var arr = (v.arrayValue && v.arrayValue.values) || [];
+    var res = [];
+    for (var i = 0; i < arr.length; i++) res.push(unwrapVal_(arr[i]));
+    return res;
+  }
+  if ('mapValue' in v) {
+    var mf = (v.mapValue && v.mapValue.fields) || {};
+    var obj = {};
+    var ks = Object.keys(mf);
+    for (var j = 0; j < ks.length; j++) obj[ks[j]] = unwrapVal_(mf[ks[j]]);
+    return obj;
+  }
+  return null;
+}
+
+function getVietnamNowInfo_() {
+  var now = new Date();
+  var todayStr = Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+  var hour = Number(Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'HH'));
+  var parts = todayStr.split('-');
+  var d = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  var day = d.getUTCDay(); // 0=CN, 1=T2..6=T7
+
+  var isoDate = new Date(d.getTime());
+  var dayNum = isoDate.getUTCDay() || 7;
+  isoDate.setUTCDate(isoDate.getUTCDate() + 4 - dayNum);
+  var yearStart = new Date(Date.UTC(isoDate.getUTCFullYear(), 0, 1));
+  var weekNo = Math.ceil((((isoDate - yearStart) / 86400000) + 1) / 7);
+  var weekKey = isoDate.getUTCFullYear() + '-W' + (weekNo < 10 ? '0' + weekNo : '' + weekNo);
+
+  var monday = new Date(d.getTime());
+  monday.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  var sunday = new Date(monday.getTime());
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+
+  var fmt = function (dt) {
+    var m = dt.getUTCMonth() + 1;
+    var dd = dt.getUTCDate();
+    return dt.getUTCFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (dd < 10 ? '0' + dd : dd);
+  };
+  var weekStart = fmt(monday);
+  var weekEnd = fmt(sunday);
+
+  return {
+    todayStr: todayStr,
+    day: day,
+    hour: hour,
+    weekKey: weekKey,
+    weekStart: weekStart,
+    weekEnd: weekEnd,
+    weekRangeLabel: fmtVN_(weekStart).slice(0, 5) + ' - ' + fmtVN_(weekEnd).slice(0, 5),
+  };
+}
+
+function fmtVN_(iso) {
+  if (!iso || iso.length < 10) return iso || '';
+  return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4);
+}
+
+function b64Url_(str) {
+  return Utilities.base64EncodeWebSafe(str, Utilities.Charset.UTF_8).replace(/=+$/, '');
+}
+
+function esc_(val) {
+  return String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function jsonOut(obj) {
@@ -124,8 +528,6 @@ export async function postToTelegramRelay(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 9000);
   try {
-    // Use text/plain + no-cors so Google Apps Script Web App accepts browser POSTs
-    // from GitHub Pages without failing CORS OPTIONS preflight.
     await fetch(cleanUrl, {
       method: 'POST',
       mode: 'no-cors',
@@ -172,8 +574,172 @@ export async function sendTelegramTest(
   return { sentTargets: chatIds.length };
 }
 
+export async function sendPersonalWeeklyDigestNow(params: {
+  kind: 'plan' | 'report';
+  settings: TelegramSettings;
+  actor: AuthUser;
+  targetChatId: string;
+  includeFirmSummary: boolean;
+  weekKey: string;
+  todayStr: string;
+  clients: ClientCompany[];
+  tasks: AccountingTask[];
+  members: Member[];
+  plans: WeeklyPlan[];
+}): Promise<void> {
+  const cleanUrl = params.settings.webhookUrl.trim();
+  if (!/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+    throw new Error('Quản trị viên chưa cấu hình Webhook URL hợp lệ trong mục Tài khoản.');
+  }
+  const cleanChatId = params.targetChatId.trim();
+  if (!/^-?\d{1,38}$/.test(cleanChatId)) {
+    throw new Error('Vui lòng nhập Telegram Chat ID hợp lệ của bạn (dãy số).');
+  }
+
+  const start = getISOWeekStartDate(params.weekKey);
+  const end = new Date(start);
+  end.setUTCDate(start.getUTCDate() + 6);
+  const fmt = (d: Date) =>
+    `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  const weekStart = fmt(start);
+  const weekEnd = fmt(end);
+  const weekRangeLabel = `${formatDateVN(weekStart).slice(0, 5)} – ${formatDateVN(weekEnd).slice(0, 5)}`;
+
+  const clientMap = new Map(params.clients.map((c) => [c.id, c]));
+  const myMember = params.members.find(
+    (m) => m.email.toLowerCase() === params.actor.email.toLowerCase()
+  );
+
+  const scopedTasks =
+    params.actor.role === 'admin'
+      ? params.tasks
+      : myMember
+      ? params.tasks.filter(
+          (t) =>
+            t.assigneeId === myMember.id ||
+            clientMap.get(t.clientId)?.assigneeId === myMember.id
+        )
+      : [];
+
+  let text = '';
+
+  if (params.kind === 'plan') {
+    const generalPlan = params.plans.find(
+      (p) => p.scope === 'general' && p.weekKey === params.weekKey
+    );
+    const personalPlan = params.plans.find(
+      (p) =>
+        p.scope === 'member' &&
+        p.weekKey === params.weekKey &&
+        ((myMember && p.memberId === myMember.id) ||
+          p.ownerEmail.toLowerCase() === params.actor.email.toLowerCase())
+    );
+
+    const open = scopedTasks.filter(
+      (t) => t.status !== 'Hoàn thành' && t.status !== 'Không áp dụng'
+    );
+    const overdue = open.filter((t) => Boolean(t.dueDate) && t.dueDate < params.todayStr);
+    const dueThisWeek = open.filter(
+      (t) =>
+        Boolean(t.dueDate) &&
+        t.dueDate >= weekStart &&
+        t.dueDate <= weekEnd &&
+        t.dueDate >= params.todayStr
+    );
+
+    const topLines = overdue
+      .concat(dueThisWeek)
+      .slice(0, 8)
+      .map((t) => {
+        const cName = clientMap.get(t.clientId)?.name || 'DN';
+        const tag =
+          t.dueDate < params.todayStr ? '⚠️ Quá hạn' : `🕒 Hạn ${formatDateVN(t.dueDate)}`;
+        return `  - [${tag}] <b>${escapeHtml(cName)}</b>: B${t.stepOrder} ${escapeHtml(t.title)}`;
+      });
+
+    text = formatLines([
+      `📅 <b>[KẾ HOẠCH TUẦN ${escapeHtml(params.weekKey)}]</b>`,
+      `• Tài khoản: <b>${escapeHtml(params.actor.name)}</b> (${escapeHtml(weekRangeLabel)})`,
+      generalPlan && (generalPlan.focus || generalPlan.goals)
+        ? `\n📢 <b>Chỉ đạo chung:</b>${
+            generalPlan.focus ? `\n  • Trọng tâm: ${escapeHtml(generalPlan.focus.slice(0, 220))}` : ''
+          }${generalPlan.goals ? `\n  • Mục tiêu: ${escapeHtml(generalPlan.goals.slice(0, 220))}` : ''}`
+        : false,
+      personalPlan && (personalPlan.focus || personalPlan.goals || personalPlan.blockers)
+        ? `\n📝 <b>Kế hoạch cá nhân:</b>${
+            personalPlan.focus ? `\n  • Trọng tâm: ${escapeHtml(personalPlan.focus.slice(0, 220))}` : ''
+          }${personalPlan.goals ? `\n  • Mục tiêu: ${escapeHtml(personalPlan.goals.slice(0, 220))}` : ''}${
+            personalPlan.blockers ? `\n  • Lưu ý: ${escapeHtml(personalPlan.blockers.slice(0, 200))}` : ''
+          }`
+        : false,
+      `\n📌 <b>Việc cần chú ý:</b> ${overdue.length} quá hạn · ${dueThisWeek.length} đến hạn tuần`,
+      ...topLines,
+    ]);
+  } else {
+    let doneInWeek = 0;
+    let dueOpen = 0;
+    let overdue = 0;
+    let waiting = 0;
+
+    for (const tk of scopedTasks) {
+      if (tk.status === 'Không áp dụng') continue;
+      if (tk.status === 'Hoàn thành') {
+        if (tk.completedAt && tk.completedAt >= weekStart && tk.completedAt <= weekEnd) {
+          doneInWeek++;
+        }
+        continue;
+      }
+      if (tk.status === 'Chờ khách' || tk.waitingCustomer) waiting++;
+      if (tk.dueDate && tk.dueDate < params.todayStr) overdue++;
+      else if (tk.dueDate && tk.dueDate >= weekStart && tk.dueDate <= weekEnd) dueOpen++;
+    }
+
+    const firmSummaryLines: string[] = [];
+    if (params.actor.role === 'admin' && params.includeFirmSummary) {
+      const memberMap = new Map(params.members.map((m) => [m.id, m.name]));
+      const overdueByMember = new Map<string, number>();
+      for (const t of params.tasks) {
+        if (t.status === 'Hoàn thành' || t.status === 'Không áp dụng') continue;
+        if (t.dueDate && t.dueDate < params.todayStr) {
+          const ownerName = memberMap.get(t.assigneeId) || 'Chưa phân công';
+          overdueByMember.set(ownerName, (overdueByMember.get(ownerName) || 0) + 1);
+        }
+      }
+      firmSummaryLines.push('');
+      firmSummaryLines.push('🏢 <b>Quá hạn theo nhân sự (Toàn công ty):</b>');
+      if (overdueByMember.size === 0) {
+        firmSummaryLines.push('  ✅ Không có đầu việc quá hạn nào.');
+      } else {
+        overdueByMember.forEach((cnt, name) => {
+          firmSummaryLines.push(`  • ${escapeHtml(name)}: <b>${cnt}</b> việc quá hạn`);
+        });
+      }
+    }
+
+    text = formatLines([
+      `📊 <b>[BÁO CÁO TUẦN ${escapeHtml(params.weekKey)}]</b>`,
+      `• Tài khoản: <b>${escapeHtml(params.actor.name)}</b> (${escapeHtml(weekRangeLabel)})`,
+      `• Hoàn thành trong tuần: <b>${doneInWeek}</b> việc`,
+      `• Đến hạn tuần chưa xong: <b>${dueOpen}</b> việc`,
+      `• Đang quá hạn: <b>${overdue}</b> việc · Chờ khách: <b>${waiting}</b> việc`,
+      ...firmSummaryLines,
+    ]);
+  }
+
+  await postToTelegramRelay(cleanUrl, params.settings.webhookSecret || '', [
+    { chatId: cleanChatId, text },
+  ]);
+}
+
 function formatLines(lines: Array<string | null | undefined | false>): string {
   return lines.filter((line): line is string => Boolean(line)).join('\n');
+}
+
+function resolveAdminRecipients(rawIds: string, muteChatId?: string): string[] {
+  const all = parseAdminChatIds(rawIds);
+  const mute = (muteChatId || '').trim();
+  if (!mute) return all;
+  return all.filter((id) => id !== mute);
 }
 
 export function dispatchAdminChangeNotification(
@@ -182,12 +748,13 @@ export function dispatchAdminChangeNotification(
   options: {
     title: string;
     details?: string[];
+    muteChatId?: string;
   }
 ): void {
   if (!settings || !settings.enabled || !settings.notifyAdminOnAllChanges) return;
   if (!/^https:\/\/[^\s]+$/i.test(settings.webhookUrl.trim())) return;
 
-  const adminIds = parseAdminChatIds(settings.adminChatIds);
+  const adminIds = resolveAdminRecipients(settings.adminChatIds, options.muteChatId);
   if (adminIds.length === 0) return;
 
   const text = formatLines([
@@ -220,6 +787,7 @@ export function dispatchTaskEventNotifications(
     assignee?: Member | null;
     previousAssigneeId?: string;
     newAssigneeId?: string;
+    muteChatId?: string;
   }
 ): void {
   if (!settings || !settings.enabled) return;
@@ -227,7 +795,7 @@ export function dispatchTaskEventNotifications(
 
   const messages: TelegramMessagePayload[] = [];
   const adminIds = settings.notifyAdminOnAllChanges
-    ? parseAdminChatIds(settings.adminChatIds)
+    ? resolveAdminRecipients(settings.adminChatIds, params.muteChatId)
     : [];
 
   let adminHeadline = 'Cập nhật công việc';
@@ -288,6 +856,7 @@ export function dispatchClientEventNotifications(
     assignee?: Member | null;
     previousAssigneeId?: string;
     autoCreatedTasksCount?: number;
+    muteChatId?: string;
   }
 ): void {
   if (!settings || !settings.enabled) return;
@@ -295,7 +864,7 @@ export function dispatchClientEventNotifications(
 
   const messages: TelegramMessagePayload[] = [];
   const adminIds = settings.notifyAdminOnAllChanges
-    ? parseAdminChatIds(settings.adminChatIds)
+    ? resolveAdminRecipients(settings.adminChatIds, params.muteChatId)
     : [];
 
   const headline =
@@ -367,7 +936,8 @@ export function dispatchBulkPeriodTasksNotification(
   periodKey: string,
   createdTasks: BulkGeneratedTaskSummaryItem[],
   members: Member[],
-  sourceLabel = 'Khởi tạo đầu việc kỳ'
+  sourceLabel = 'Khởi tạo đầu việc kỳ',
+  muteChatId?: string
 ): void {
   if (!settings || !settings.enabled || createdTasks.length === 0) return;
   if (!/^https:\/\/[^\s]+$/i.test(settings.webhookUrl.trim())) return;
@@ -377,7 +947,7 @@ export function dispatchBulkPeriodTasksNotification(
   const messages: TelegramMessagePayload[] = [];
 
   if (settings.notifyAdminOnAllChanges) {
-    const adminIds = parseAdminChatIds(settings.adminChatIds);
+    const adminIds = resolveAdminRecipients(settings.adminChatIds, muteChatId);
     const adminText = formatLines([
       `🗓️ <b>${escapeHtml(sourceLabel)} (${escapeHtml(periodKey)})</b>`,
       `• Tổng số đầu việc mới: <b>${createdTasks.length}</b> (${activeTasks.length} việc áp dụng)`,

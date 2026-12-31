@@ -991,12 +991,15 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         {showGasGuide && (
           <div className="border-t border-slate-100 bg-slate-50/70 p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-slate-700 space-y-1">
-                <p className="font-semibold text-slate-900">Cách cài đặt nhanh trên Google Apps Script (miễn phí):</p>
-                <p>1. Mở <span className="font-mono font-medium">script.new</span> → dán đoạn mã bên dưới vào <span className="font-mono">Code.gs</span>.</p>
-                <p>2. Vào <strong>Project Settings → Script Properties</strong> thêm <span className="font-mono">BOT_TOKEN</span> (từ @BotFather) và <span className="font-mono">WEBHOOK_SECRET</span> (nếu đặt).</p>
+              <div className="text-xs text-slate-700 space-y-1.5 max-w-2xl">
+                <p className="font-semibold text-slate-900">Cách cài đặt Google Apps Script (hỗ trợ cả báo tức thời + tự động gửi tuần):</p>
+                <p>1. Mở <span className="font-mono font-medium">script.new</span> → dán toàn bộ mã bên dưới vào <span className="font-mono">Code.gs</span>.</p>
+                <p>2. Vào <strong>Project Settings → Script Properties</strong> thêm 2 khóa bắt buộc để gửi tin: <span className="font-mono">BOT_TOKEN</span> (từ @BotFather) và <span className="font-mono">WEBHOOK_SECRET</span> (nếu đặt).</p>
                 <p>3. Bấm <strong>Deploy → New deployment → Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>) → dán URL <span className="font-mono">/exec</span> lên ô trên.</p>
-                <p>4. Vào mục <strong>Đội ngũ kế toán</strong> gắn <strong>Telegram Chat ID</strong> cho từng nhân viên (nhắc nhân viên bấm <span className="font-mono">/start</span> với bot trước).</p>
+                <p className="pt-1 font-semibold text-slate-900">Bật tự động gửi Kế hoạch tuần &amp; Báo cáo tuần (đọc trực tiếp Firestore):</p>
+                <p>4. Vào Google Cloud Console của project <span className="font-mono">sound-mariner-vdrm3</span> → <strong>IAM &amp; Admin → Service Accounts</strong> → tạo 1 Service Account (quyền <em>Cloud Datastore User</em>) và tải file <strong>JSON Key</strong>.</p>
+                <p>5. Thêm 4 khóa vào <strong>Script Properties</strong>: <span className="font-mono">FIREBASE_PROJECT_ID</span> (<span className="font-mono">sound-mariner-vdrm3</span>), <span className="font-mono">FIRESTORE_DATABASE_ID</span> (<span className="font-mono">ai-studio-8090d7fa-662c-4be8-8b41-2377bcb460f7</span>), <span className="font-mono">SA_CLIENT_EMAIL</span> và <span className="font-mono">SA_PRIVATE_KEY</span> (lấy từ file JSON).</p>
+                <p>6. Vào menu <strong>Triggers (hình đồng hồ) → Add Trigger</strong>: chọn hàm <span className="font-mono">runHourlyDigestTrigger</span> → <strong>Time-driven → Hour timer → Every hour</strong>. Từng nhân sự tự đặt thứ/giờ nhận riêng ở biểu tượng ⚙ góc dưới menu trái.</p>
               </div>
               <button
                 type="button"

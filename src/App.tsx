@@ -11,6 +11,7 @@ import {
   Invoice,
   Member,
   NavSection,
+  PersonalTelegramPrefs,
   TaskStatus,
   TaskTemplate,
   TaxRecord,
@@ -25,6 +26,7 @@ import {
   dispatchClientEventNotifications,
   dispatchTaskEventNotifications,
   formatHtml,
+  makeDefaultPersonalTelegramPrefs,
 } from './services/telegramService';
 import {
   ensureUserAccount,
@@ -45,6 +47,7 @@ import {
   saveContract,
   saveInvoice,
   saveMember,
+  savePersonalTelegramPrefs,
   saveTask,
   saveTaskTemplate,
   saveTaxRecord,
@@ -62,6 +65,7 @@ import {
   subscribeMembers,
   subscribeMyMember,
   subscribeOwnWeeklyPlans,
+  subscribePersonalTelegramPrefs,
   subscribeTasks,
   subscribeTasksForClientIds,
   subscribeTaskTemplates,
@@ -112,6 +116,7 @@ import {
   TemplateModal,
   WorkflowStepModal,
 } from './components/Modals';
+import { PersonalSettingsModal } from './components/PersonalSettingsModal';
 
 function AppShell() {
   const [authReady, setAuthReady] = useState(false);
@@ -140,6 +145,9 @@ function AppShell() {
   const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(
     DEFAULT_TELEGRAM_SETTINGS
   );
+  const [personalPrefs, setPersonalPrefs] = useState<PersonalTelegramPrefs>(() =>
+    makeDefaultPersonalTelegramPrefs()
+  );
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
@@ -161,6 +169,7 @@ function AppShell() {
   const [templateModal, setTemplateModal] = useState<{ open: boolean; editing: TaskTemplate | null }>({ open: false, editing: null });
   const [workflowModal, setWorkflowModal] = useState<{ open: boolean; editing: WorkflowStep | null }>({ open: false, editing: null });
   const [completionModal, setCompletionModal] = useState<{ task: AccountingTask } | null>(null);
+  const [personalSettingsOpen, setPersonalSettingsOpen] = useState(false);
 
   const showToast = (msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind });
@@ -205,11 +214,16 @@ function AppShell() {
   }, []);
 
   const isMemberRole = currentUser?.role === 'member';
-  const myMemberId = useMemo(() => {
-    if (!currentUser) return '';
+  const myMember = useMemo(() => {
+    if (!currentUser) return null;
     const email = currentUser.email.toLowerCase();
-    return members.find((m) => m.email.toLowerCase() === email)?.id || '';
+    return members.find((m) => m.email.toLowerCase() === email) || null;
   }, [members, currentUser]);
+  const myMemberId = myMember?.id || '';
+
+  const myPersonalChatId = (personalPrefs.telegramChatId || myMember?.telegramChatId || '').trim();
+  const muteChatId =
+    personalPrefs.muteSelfActions && myPersonalChatId ? myPersonalChatId : undefined;
 
   const assignedClientIdsKey = useMemo(() => {
     if (!isMemberRole) return '';
@@ -255,6 +269,8 @@ function AppShell() {
       setUsers([]);
       setAccountInvites([]);
       setTelegramSettings(DEFAULT_TELEGRAM_SETTINGS);
+      setPersonalPrefs(makeDefaultPersonalTelegramPrefs());
+      setPersonalSettingsOpen(false);
       autoGenCheckedRef.current.clear();
       return;
     }
@@ -291,6 +307,12 @@ function AppShell() {
           showToast(`Lỗi tải quy trình làm việc: ${err.message}`, 'err');
         }),
         subscribeTelegramSettings(setTelegramSettings, () => {}),
+        subscribePersonalTelegramPrefs(
+          currentUser.uid,
+          currentUser.email,
+          setPersonalPrefs,
+          () => {}
+        ),
       ];
       return () => unsubs.forEach((fn) => fn());
     }
@@ -323,6 +345,14 @@ function AppShell() {
     ];
     if (currentUser.role === 'admin') {
       unsubs.push(subscribeTelegramSettings(setTelegramSettings, () => {}));
+      unsubs.push(
+        subscribePersonalTelegramPrefs(
+          currentUser.uid,
+          currentUser.email,
+          setPersonalPrefs,
+          () => {}
+        )
+      );
       unsubs.push(subscribeUsers(setUsers, () => {}));
       unsubs.push(
         subscribeAccountInvites(setAccountInvites, (err) => {
@@ -331,6 +361,7 @@ function AppShell() {
       );
     } else {
       setTelegramSettings(DEFAULT_TELEGRAM_SETTINGS);
+      setPersonalPrefs(makeDefaultPersonalTelegramPrefs(currentUser.email));
     }
     return () => unsubs.forEach((fn) => fn());
   }, [authReady, currentUser?.uid, currentUser?.role, currentUser?.email]);
@@ -449,7 +480,8 @@ function AppShell() {
             todayPeriod,
             createdTasks,
             members,
-            'Tự động khởi tạo đầu việc kỳ'
+            'Tự động khởi tạo đầu việc kỳ',
+            muteChatId
           );
         }
       })
@@ -636,7 +668,9 @@ function AppShell() {
           currentUser,
           periodKey,
           createdTasks,
-          members
+          members,
+          'Khởi tạo đầu việc kỳ',
+          muteChatId
         );
       } else {
         showToast(`Toàn bộ đầu việc kỳ ${periodKey} đã tồn tại.`);
@@ -665,6 +699,7 @@ function AppShell() {
         status,
         dueDate: task.dueDate,
         assignee,
+        muteChatId,
       });
     }
   };
@@ -696,6 +731,7 @@ function AppShell() {
         dueDate: task.dueDate,
         completedAt,
         assignee,
+        muteChatId,
       });
     }
   };
@@ -723,6 +759,7 @@ function AppShell() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={handleNavigate}
+        onOpenPersonalSettings={() => setPersonalSettingsOpen(true)}
         onSignOut={handleSignOut}
       />
 
@@ -800,6 +837,7 @@ function AppShell() {
                   kind: 'deleted',
                   client: c,
                   assignee: members.find((m) => m.id === c.assigneeId) || null,
+                  muteChatId,
                 });
               }}
               onGenerateTasksForClient={(c) => handleBulkGeneratePeriod([c])}
@@ -877,6 +915,7 @@ function AppShell() {
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Cập nhật kế hoạch tuần chung',
                   details: [`• Tuần: <code>${formatHtml(payload.weekKey)}</code>`],
+                  muteChatId,
                 });
               }}
               onQuickStatusChange={handleQuickStatusChange}
@@ -904,6 +943,7 @@ function AppShell() {
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Cập nhật kế hoạch tuần cá nhân',
                   details: [`• Tuần: <code>${formatHtml(payload.weekKey)}</code>`],
+                  muteChatId,
                 });
               }}
               onQuickStatusChange={handleQuickStatusChange}
@@ -913,6 +953,7 @@ function AppShell() {
               onAddOrEditTax={(clientId, existing) =>
                 setTaxModal({ open: true, editing: existing || null, clientId })
               }
+              onOpenPersonalSettings={() => setPersonalSettingsOpen(true)}
             />
           )}
 
@@ -928,6 +969,7 @@ function AppShell() {
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Xóa bước quy trình làm việc',
                   details: [`• Bước ${step.order}: <b>${formatHtml(step.title)}</b>`],
+                  muteChatId,
                 });
               }}
               onMoveStep={async (stepA, stepB) => {
@@ -938,6 +980,7 @@ function AppShell() {
                   details: [
                     `• Hoán đổi: <b>${formatHtml(stepA.title)}</b> ↔ <b>${formatHtml(stepB.title)}</b>`,
                   ],
+                  muteChatId,
                 });
               }}
               onSeedDefaults={async () => {
@@ -945,6 +988,7 @@ function AppShell() {
                 showToast('Đã nạp quy trình làm việc chuẩn 8 bước.');
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Khôi phục quy trình làm việc chuẩn 8 bước',
+                  muteChatId,
                 });
               }}
             />
@@ -962,6 +1006,7 @@ function AppShell() {
                 showToast('Đã khôi phục 7 đầu việc mẫu chuẩn.');
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Khôi phục 7 đầu việc mẫu chuẩn',
+                  muteChatId,
                 });
               }}
             />
@@ -982,6 +1027,7 @@ function AppShell() {
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Xóa nhân sự kế toán',
                   details: [`• Họ tên: <b>${formatHtml(m.name)}</b> (${formatHtml(m.email)})`],
+                  muteChatId,
                 });
               }}
             />
@@ -1005,6 +1051,7 @@ function AppShell() {
                     `• Tài khoản: <b>${formatHtml(payload.name)}</b>`,
                     `• Vai trò: <code>${formatHtml(payload.role)}</code> · ${payload.active ? 'Hoạt động' : 'Tạm khóa'}`,
                   ],
+                  muteChatId,
                 });
               }}
               onSaveInvite={async (payload) => {
@@ -1015,6 +1062,7 @@ function AppShell() {
                   details: [
                     `• Email: <code>${formatHtml(payload.email)}</code> · Vai trò: <code>${formatHtml(payload.role)}</code>`,
                   ],
+                  muteChatId,
                 });
               }}
               onDeleteInvite={async (inviteEmail) => {
@@ -1023,6 +1071,7 @@ function AppShell() {
                 dispatchAdminChangeNotification(telegramSettings, currentUser, {
                   title: 'Xóa lời mời cấp quyền trước',
                   details: [`• Email: <code>${formatHtml(inviteEmail)}</code>`],
+                  muteChatId,
                 });
               }}
             />
@@ -1090,6 +1139,7 @@ function AppShell() {
               assignee,
               previousAssigneeId: editingClient?.assigneeId,
               autoCreatedTasksCount: totalAdded || undefined,
+              muteChatId,
             });
           }}
         />
@@ -1114,6 +1164,7 @@ function AppShell() {
                 `• Doanh nghiệp: <b>${formatHtml(client?.name || data.clientId)}</b>`,
                 `• Phí dịch vụ: <b>${data.serviceFee.toLocaleString('vi-VN')} đ</b>`,
               ],
+              muteChatId,
             });
           }}
           onDelete={async (id) => {
@@ -1127,6 +1178,7 @@ function AppShell() {
                 target ? `• Số HĐ: <code>${formatHtml(target.contractNo)}</code>` : '',
                 client ? `• Doanh nghiệp: <b>${formatHtml(client.name)}</b>` : '',
               ].filter(Boolean),
+              muteChatId,
             });
           }}
         />
@@ -1154,6 +1206,7 @@ function AppShell() {
                 `• Doanh nghiệp: <b>${formatHtml(client?.name || data.clientId)}</b>`,
                 `• Tổng thanh toán: <b>${total.toLocaleString('vi-VN')} đ</b> · Trạng thái: <code>${formatHtml(data.status)}</code>`,
               ],
+              muteChatId,
             });
           }}
           onDelete={async (id) => {
@@ -1167,6 +1220,7 @@ function AppShell() {
                 target ? `• Số hóa đơn: <code>${formatHtml(target.invoiceNo)}</code>` : '',
                 client ? `• Doanh nghiệp: <b>${formatHtml(client.name)}</b>` : '',
               ].filter(Boolean),
+              muteChatId,
             });
           }}
         />
@@ -1176,6 +1230,12 @@ function AppShell() {
         <TaskModal
           initial={taskModal.editing}
           defaultPeriodKey={periodKey}
+          defaultClientId={selectedClientId || undefined}
+          defaultStepOrder={
+            templates.length > 0
+              ? Math.min(50, Math.max(...templates.map((t) => t.stepOrder)) + 1)
+              : 8
+          }
           clients={clients}
           members={members}
           isAdmin={isAdmin}
@@ -1199,6 +1259,7 @@ function AppShell() {
               assignee,
               previousAssigneeId: editing?.assigneeId,
               newAssigneeId: effectiveAssigneeId,
+              muteChatId,
             });
           }}
           onDelete={async (id) => {
@@ -1217,6 +1278,7 @@ function AppShell() {
                 status: target.status,
                 dueDate: target.dueDate,
                 assignee,
+                muteChatId,
               });
             }
           }}
@@ -1245,6 +1307,7 @@ function AppShell() {
                 `• Kỳ thuế: <code>${formatHtml(data.periodKey)}</code> (${data.periodType === 'quarter' ? 'Quý' : 'Tháng'})`,
                 `• Tạm tính: <b>${totalEst.toLocaleString('vi-VN')} đ</b> · Đã nộp: <b>${totalPaid.toLocaleString('vi-VN')} đ</b>`,
               ],
+              muteChatId,
             });
           }}
           onDelete={async (id) => {
@@ -1258,6 +1321,7 @@ function AppShell() {
                 client ? `• Doanh nghiệp: <b>${formatHtml(client.name)}</b>` : '',
                 target ? `• Kỳ thuế: <code>${formatHtml(target.periodKey)}</code>` : '',
               ].filter(Boolean),
+              muteChatId,
             });
           }}
         />
@@ -1277,6 +1341,7 @@ function AppShell() {
                 `• Họ tên: <b>${formatHtml(data.name)}</b> — ${formatHtml(data.position)}`,
                 `• Email: <code>${formatHtml(data.email)}</code>${data.telegramChatId ? ` · TG: <code>${formatHtml(data.telegramChatId)}</code>` : ''}`,
               ],
+              muteChatId,
             });
           }}
         />
@@ -1293,6 +1358,7 @@ function AppShell() {
             dispatchAdminChangeNotification(telegramSettings, currentUser, {
               title: editing ? 'Cập nhật mẫu công việc chuẩn' : 'Thêm mẫu công việc chuẩn',
               details: [`• Bước ${data.stepOrder} (<code>${formatHtml(data.code)}</code>): <b>${formatHtml(data.title)}</b>`],
+              muteChatId,
             });
           }}
           onDelete={async (id) => {
@@ -1302,6 +1368,7 @@ function AppShell() {
             dispatchAdminChangeNotification(telegramSettings, currentUser, {
               title: 'Xóa mẫu công việc chuẩn',
               details: target ? [`• Bước ${target.stepOrder}: <b>${formatHtml(target.title)}</b>`] : [],
+              muteChatId,
             });
           }}
         />
@@ -1327,6 +1394,7 @@ function AppShell() {
             dispatchAdminChangeNotification(telegramSettings, currentUser, {
               title: editing ? 'Cập nhật bước quy trình làm việc' : 'Thêm bước quy trình làm việc',
               details: [`• Bước ${data.order} (${formatHtml(data.phase)}): <b>${formatHtml(data.title)}</b>`],
+              muteChatId,
             });
           }}
           onDelete={async (id) => {
@@ -1336,6 +1404,7 @@ function AppShell() {
             dispatchAdminChangeNotification(telegramSettings, currentUser, {
               title: 'Xóa bước quy trình làm việc',
               details: target ? [`• Bước ${target.order}: <b>${formatHtml(target.title)}</b>`] : [],
+              muteChatId,
             });
           }}
         />
@@ -1367,7 +1436,27 @@ function AppShell() {
               dueDate: targetTask.dueDate,
               completedAt,
               assignee,
+              muteChatId,
             });
+          }}
+        />
+      )}
+
+      {personalSettingsOpen && currentUser.role !== 'viewer' && (
+        <PersonalSettingsModal
+          currentUser={currentUser}
+          member={myMember}
+          prefs={personalPrefs}
+          telegramSettings={telegramSettings}
+          weekKey={weekKey}
+          clients={clients}
+          tasks={tasks}
+          members={members}
+          plans={plans}
+          onClose={() => setPersonalSettingsOpen(false)}
+          onSave={async (payload) => {
+            await savePersonalTelegramPrefs(currentUser, payload);
+            showToast('Đã lưu cài đặt cá nhân & lịch Telegram.');
           }}
         />
       )}

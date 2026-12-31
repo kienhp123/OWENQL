@@ -481,21 +481,41 @@ export const InvoiceModal: React.FC<{
 export const TaskModal: React.FC<{
   initial?: AccountingTask | null;
   defaultPeriodKey: string;
+  defaultClientId?: string;
+  defaultStepOrder?: number;
   clients: ClientCompany[];
   members: Member[];
   isAdmin: boolean;
   onClose: () => void;
   onSave: (data: Omit<AccountingTask, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
-}> = ({ initial, defaultPeriodKey, clients, members, isAdmin, onClose, onSave, onDelete }) => {
-  const [clientId, setClientId] = useState(initial?.clientId || clients[0]?.id || '');
+}> = ({
+  initial,
+  defaultPeriodKey,
+  defaultClientId,
+  defaultStepOrder = 8,
+  clients,
+  members,
+  isAdmin,
+  onClose,
+  onSave,
+  onDelete,
+}) => {
+  const initialClientId = initial?.clientId || defaultClientId || clients[0]?.id || '';
+  const initialClientAssignee =
+    clients.find((c) => c.id === initialClientId)?.assigneeId || members[0]?.id || '';
+
+  const [clientId, setClientId] = useState(initialClientId);
   const [periodKey, setPeriodKey] = useState(initial?.periodKey || defaultPeriodKey);
-  const [stepOrder, setStepOrder] = useState(String(initial?.stepOrder ?? 1));
-  const [taskCode, setTaskCode] = useState(initial?.taskCode || 'KT-01');
+  const [stepOrder, setStepOrder] = useState(
+    String(initial?.stepOrder ?? Math.min(50, Math.max(1, defaultStepOrder)))
+  );
+  const [taskCode, setTaskCode] = useState(initial?.taskCode || 'BS-01');
   const [title, setTitle] = useState(initial?.title || '');
-  const [cycleLabel, setCycleLabel] = useState(initial?.cycleLabel || 'Hàng tháng');
+  const [cycleLabel, setCycleLabel] = useState(initial?.cycleLabel || 'Phát sinh');
   const [dueDate, setDueDate] = useState(initial?.dueDate || getTodayStr());
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId || members[0]?.id || '');
+  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId || initialClientAssignee);
+  const [assigneeTouched, setAssigneeTouched] = useState(Boolean(initial));
   const [priority, setPriority] = useState<Priority>(initial?.priority || 'Cao');
   const [status, setStatus] = useState<TaskStatus>(initial?.status || 'Cần làm');
   const [completedAt, setCompletedAt] = useState(
@@ -505,6 +525,7 @@ export const TaskModal: React.FC<{
   const [dependsStr, setDependsStr] = useState((initial?.dependsOnSteps || []).join(', '));
   const [notes, setNotes] = useState(initial?.notes || '');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (status === 'Chờ khách') setWaitingCustomer(true);
@@ -523,18 +544,40 @@ export const TaskModal: React.FC<{
       )
     ).slice(0, 5);
 
+  const handleClientChange = (nextClientId: string) => {
+    setClientId(nextClientId);
+    if (!initial && !assigneeTouched) {
+      const nextAssignee = clients.find((c) => c.id === nextClientId)?.assigneeId || '';
+      if (nextAssignee) setAssigneeId(nextAssignee);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clientId || !title.trim()) return;
+    if (!clientId) {
+      setError('Vui lòng chọn doanh nghiệp khách hàng trước khi lưu công việc.');
+      return;
+    }
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setError('Vui lòng nhập tên đầu việc.');
+      return;
+    }
+    const cleanPeriod = periodKey.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanPeriod)) {
+      setError('Kỳ kế toán phải đúng định dạng YYYY-MM (VD: 2026-12).');
+      return;
+    }
+    setError(null);
     setSaving(true);
     try {
       await onSave({
         clientId,
-        periodKey,
-        stepOrder: Number(stepOrder) || 1,
-        taskCode,
-        title,
-        cycleLabel,
+        periodKey: cleanPeriod,
+        stepOrder: Math.min(50, Math.max(1, Number(stepOrder) || defaultStepOrder || 8)),
+        taskCode: taskCode.trim() || 'BS-01',
+        title: cleanTitle,
+        cycleLabel: cycleLabel.trim() || 'Phát sinh',
         dueDate,
         assigneeId,
         priority,
@@ -545,6 +588,12 @@ export const TaskModal: React.FC<{
         completedAt: status === 'Hoàn thành' ? completedAt || getTodayStr() : completedAt,
       });
       onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể lưu công việc. Vui lòng kiểm tra quyền truy cập hoặc thử lại.'
+      );
     } finally {
       setSaving(false);
     }
@@ -556,8 +605,18 @@ export const TaskModal: React.FC<{
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Doanh nghiệp *</label>
-            <select className={inputCls} disabled={Boolean(initial)} value={clientId} onChange={(e) => setClientId(e.target.value)} required>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            <select
+              className={inputCls}
+              disabled={Boolean(initial)}
+              value={clientId}
+              onChange={(e) => handleClientChange(e.target.value)}
+              required
+            >
+              {clients.length === 0 ? (
+                <option value="">Chưa có doanh nghiệp</option>
+              ) : (
+                clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)
+              )}
             </select>
           </div>
           <div>
@@ -572,11 +631,11 @@ export const TaskModal: React.FC<{
           </div>
           <div>
             <label className={labelCls}>Mã bước</label>
-            <input className={`${inputCls} font-mono`} value={taskCode} onChange={(e) => setTaskCode(e.target.value)} maxLength={40} placeholder="KT-01" />
+            <input className={`${inputCls} font-mono`} value={taskCode} onChange={(e) => setTaskCode(e.target.value)} maxLength={40} placeholder="BS-01" />
           </div>
           <div className="sm:col-span-4">
             <label className={labelCls}>Tên đầu việc *</label>
-            <input className={inputCls} required value={title} onChange={(e) => setTitle(e.target.value)} maxLength={240} />
+            <input className={inputCls} required value={title} onChange={(e) => setTitle(e.target.value)} maxLength={240} placeholder="VD: Bổ sung hồ sơ hoàn thuế / giải trình..." />
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -602,7 +661,15 @@ export const TaskModal: React.FC<{
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
           <div>
             <label className={labelCls}>Phụ trách</label>
-            <select className={inputCls} disabled={Boolean(initial) && !isAdmin} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+            <select
+              className={inputCls}
+              disabled={Boolean(initial) && !isAdmin}
+              value={assigneeId}
+              onChange={(e) => {
+                setAssigneeId(e.target.value);
+                setAssigneeTouched(true);
+              }}
+            >
               <option value="">Chưa phân công</option>
               {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
@@ -623,7 +690,7 @@ export const TaskModal: React.FC<{
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Chu kỳ</label>
-            <input className={inputCls} value={cycleLabel} onChange={(e) => setCycleLabel(e.target.value)} maxLength={80} placeholder="Hàng tháng" />
+            <input className={inputCls} value={cycleLabel} onChange={(e) => setCycleLabel(e.target.value)} maxLength={80} placeholder="Phát sinh" />
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -715,15 +782,38 @@ export const TaskModal: React.FC<{
           <label className={labelCls}>Ghi chú / Điều kiện phụ thuộc</label>
           <textarea rows={3} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />
         </div>
+        {error && (
+          <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+            {error}
+          </p>
+        )}
         <div className="flex items-center justify-between pt-3 border-t border-slate-100">
           {initial && isAdmin && onDelete ? (
-            <button type="button" onClick={async () => { await onDelete(initial.id); onClose(); }} className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700 cursor-pointer">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                setError(null);
+                setSaving(true);
+                try {
+                  await onDelete(initial.id);
+                  onClose();
+                } catch (err) {
+                  setError(
+                    err instanceof Error ? err.message : 'Không thể xóa đầu việc.'
+                  );
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700 disabled:opacity-60 cursor-pointer"
+            >
               <Trash2 className="h-3.5 w-3.5" /> Xóa đầu việc
             </button>
           ) : <span />}
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">Hủy</button>
-            <button type="submit" disabled={saving} className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer">
+            <button type="submit" disabled={saving || clients.length === 0} className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer">
               {saving ? 'Đang lưu...' : 'Lưu công việc'}
             </button>
           </div>
