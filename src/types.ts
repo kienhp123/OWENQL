@@ -137,6 +137,9 @@ export interface AccountingTask {
   dependsOnSteps: number[];
   notes: string;
   completedAt: string;
+  reminderCount?: number;
+  lastRemindedAt?: string;
+  lastRemindedByName?: string;
   createdBy: string;
   createdByName: string;
   createdAt: string;

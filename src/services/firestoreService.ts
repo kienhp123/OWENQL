@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   query,
@@ -472,6 +473,9 @@ export function subscribeTasks(onData: (rows: AccountingTask[]) => void) {
               dependsOnSteps: Array.isArray(x.dependsOnSteps) ? x.dependsOnSteps.map(Number) : [],
               notes: x.notes || '',
               completedAt: x.completedAt || '',
+              reminderCount: Number(x.reminderCount) || 0,
+              lastRemindedAt: tsToIso(x.lastRemindedAt),
+              lastRemindedByName: String(x.lastRemindedByName || ''),
               createdBy: x.createdBy || '',
               createdByName: x.createdByName || '',
               createdAt: tsToIso(x.createdAt),
@@ -649,6 +653,9 @@ function mapTaskDoc(id: string, x: Record<string, unknown>): AccountingTask {
     dependsOnSteps: Array.isArray(x.dependsOnSteps) ? x.dependsOnSteps.map(Number) : [],
     notes: String(x.notes || ''),
     completedAt: String(x.completedAt || ''),
+    reminderCount: Number(x.reminderCount) || 0,
+    lastRemindedAt: tsToIso(x.lastRemindedAt),
+    lastRemindedByName: String(x.lastRemindedByName || ''),
     createdBy: String(x.createdBy || ''),
     createdByName: String(x.createdByName || ''),
     createdAt: tsToIso(x.createdAt),
@@ -1208,6 +1215,20 @@ export async function updateTaskCompletedDate(
       payload.waitingCustomer = false;
     }
     await updateDoc(doc(db, 'tasks', task.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordTaskReminder(actor: AuthUser, taskId: string) {
+  const path = `tasks/${taskId}`;
+  try {
+    await updateDoc(doc(db, 'tasks', taskId), {
+      reminderCount: increment(1),
+      lastRemindedAt: serverTimestamp(),
+      lastRemindedByName: clampStr(actor.name, 120),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

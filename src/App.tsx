@@ -34,6 +34,7 @@ import {
   fetchNotifLastSeen,
   generatePeriodTasksForClients,
   markNotificationsSeen,
+  recordTaskReminder,
   removeAccountInvite,
   removeClient,
   removeContract,
@@ -1308,6 +1309,7 @@ function AppShell() {
                     waitingCustomer: payload.waitingCustomer,
                     notes: payload.notes,
                   });
+                  await recordTaskReminder(currentUser, payload.taskId);
                   showToast(`Đã gửi nhắc việc Telegram tới ${assignee?.name || 'nhân sự'}.`);
                 }
               : undefined

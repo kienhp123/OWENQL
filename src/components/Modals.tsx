@@ -490,6 +490,7 @@ export const TaskModal: React.FC<{
   onSave: (data: Omit<AccountingTask, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
   onRemindTelegram?: (payload: {
+    taskId: string;
     clientId: string;
     periodKey: string;
     stepOrder: number;
@@ -540,12 +541,23 @@ export const TaskModal: React.FC<{
   const [saving, setSaving] = useState(false);
   const [reminding, setReminding] = useState(false);
   const [remindNotice, setRemindNotice] = useState<string | null>(null);
+  const [reminderCount, setReminderCount] = useState<number>(initial?.reminderCount || 0);
+  const [lastRemindedAt, setLastRemindedAt] = useState<string>(initial?.lastRemindedAt || '');
+  const [lastRemindedByName, setLastRemindedByName] = useState<string>(
+    initial?.lastRemindedByName || ''
+  );
   const [error, setError] = useState<string | null>(null);
 
   const selectedAssignee = members.find((m) => m.id === assigneeId) || null;
   const assigneeHasChatId = Boolean(
     selectedAssignee && /^-?\d{1,38}$/.test((selectedAssignee.telegramChatId || '').trim())
   );
+
+  useEffect(() => {
+    setReminderCount(initial?.reminderCount || 0);
+    setLastRemindedAt(initial?.lastRemindedAt || '');
+    setLastRemindedByName(initial?.lastRemindedByName || '');
+  }, [initial?.id, initial?.reminderCount, initial?.lastRemindedAt, initial?.lastRemindedByName]);
 
   useEffect(() => {
     if (status === 'Chờ khách') setWaitingCustomer(true);
@@ -555,7 +567,7 @@ export const TaskModal: React.FC<{
   const actualHint = completedAt ? getActualVsDueLabel(completedAt, dueDate) : null;
 
   const handleRemindTelegram = async () => {
-    if (!onRemindTelegram) return;
+    if (!initial || !onRemindTelegram) return;
     setError(null);
     setRemindNotice(null);
     if (!title.trim()) {
@@ -575,6 +587,7 @@ export const TaskModal: React.FC<{
     setReminding(true);
     try {
       await onRemindTelegram({
+        taskId: initial.id,
         clientId,
         periodKey: periodKey.trim() || defaultPeriodKey,
         stepOrder: Math.min(50, Math.max(1, Number(stepOrder) || defaultStepOrder || 8)),
@@ -586,6 +599,8 @@ export const TaskModal: React.FC<{
         assigneeId,
         notes,
       });
+      setReminderCount((prev) => prev + 1);
+      setLastRemindedAt(new Date().toISOString());
       setRemindNotice(`Đã gửi nhắc việc Telegram tới ${selectedAssignee.name}.`);
     } catch (err) {
       setError(
@@ -844,13 +859,24 @@ export const TaskModal: React.FC<{
           <label className={labelCls}>Ghi chú / Điều kiện phụ thuộc</label>
           <textarea rows={3} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />
         </div>
-        {initial && onRemindTelegram && (
+        {initial && (
           <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-blue-950">
-                Nhắc việc qua Telegram cho nhân sự phụ trách
-              </p>
-              <p className="text-[11px] text-slate-600 mt-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-semibold text-blue-950">
+                  Nhắc việc qua Telegram
+                </p>
+                {reminderCount > 0 ? (
+                  <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                    Đã nhắc · {reminderCount} lần
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+                    Chưa nhắc · 0 lần
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600 mt-1">
                 {!selectedAssignee ? (
                   'Chưa chọn nhân sự phụ trách.'
                 ) : assigneeHasChatId ? (
@@ -863,16 +889,28 @@ export const TaskModal: React.FC<{
                   </span>
                 )}
               </p>
+              {reminderCount > 0 && lastRemindedAt && (
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Lần gần nhất: {new Date(lastRemindedAt).toLocaleString('vi-VN')}
+                  {lastRemindedByName ? ` · Bởi ${lastRemindedByName}` : ''}
+                </p>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={handleRemindTelegram}
-              disabled={saving || reminding || !selectedAssignee || !assigneeHasChatId}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100/70 disabled:opacity-50 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {reminding ? 'Đang gửi...' : 'Nhắc việc Telegram'}
-            </button>
+            {onRemindTelegram && (
+              <button
+                type="button"
+                onClick={handleRemindTelegram}
+                disabled={saving || reminding || !selectedAssignee || !assigneeHasChatId}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100/70 disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {reminding
+                  ? 'Đang gửi...'
+                  : reminderCount > 0
+                  ? 'Nhắc lại Telegram'
+                  : 'Nhắc việc Telegram'}
+              </button>
+            )}
           </div>
         )}
         {remindNotice && (

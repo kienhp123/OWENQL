@@ -258,6 +258,9 @@ service cloud.firestore {
         && isBoundedNumberList(data.dependsOnSteps, 5)
         && data.notes is string && data.notes.size() <= 2000
         && data.completedAt is string && data.completedAt.size() <= 32
+        && (!('reminderCount' in data) || (data.reminderCount is number && data.reminderCount >= 0 && data.reminderCount <= 10000))
+        && (!('lastRemindedAt' in data) || data.lastRemindedAt is timestamp)
+        && (!('lastRemindedByName' in data) || (data.lastRemindedByName is string && data.lastRemindedByName.size() <= 120))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.createdByName is string && data.createdByName.size() <= 120
         && data.createdAt is timestamp
@@ -615,6 +618,14 @@ service cloud.firestore {
             && (isAssignedMember(existing().assigneeId) || isAssignedToClient(existing().clientId))
             && incoming().assigneeId == existing().assigneeId
             && incoming().diff(existing()).affectedKeys().hasOnly(['periodKey', 'stepOrder', 'taskCode', 'title', 'cycleLabel', 'dueDate', 'priority', 'status', 'waitingCustomer', 'dependsOnSteps', 'notes', 'completedAt', 'updatedAt'])
+          )
+          || (
+            isMemberOrAdmin()
+            && (isAdmin() || isAssignedMember(existing().assigneeId) || isAssignedToClient(existing().clientId))
+            && incoming().assigneeId == existing().assigneeId
+            && incoming().lastRemindedAt == request.time
+            && incoming().reminderCount == (('reminderCount' in existing() && existing().reminderCount is number) ? existing().reminderCount + 1 : 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reminderCount', 'lastRemindedAt', 'lastRemindedByName', 'updatedAt'])
           )
         );
 
