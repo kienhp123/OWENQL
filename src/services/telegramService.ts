@@ -9,6 +9,11 @@ import {
   WeeklyPlan,
 } from '../types';
 import { formatDateVN, getISOWeekStartDate, pad2 } from '../utils/accounting';
+import {
+  buildPersonalPlanPdfDoc,
+  buildWeeklyPlanPdfHtml,
+  slugifyFilenamePart,
+} from './pdfPlanService';
 
 export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
   id: 'telegram',
@@ -82,8 +87,29 @@ function doPost(e) {
     for (var i = 0; i < messages.length; i++) {
       var item = messages[i];
       var chatId = String((item && item.chatId) || '').trim();
+      if (!chatId) continue;
+      if (item && (item.type === 'pdf' || item.pdfHtml)) {
+        var pdfHtml = String(item.pdfHtml || '').trim();
+        var filename = String(item.filename || 'ke-hoach-tuan.pdf').trim();
+        var caption = String(item.caption || '').trim();
+        var fallback = String(item.fallbackText || caption || item.text || '').trim();
+        if (!pdfHtml) continue;
+        var okPdf = false;
+        try {
+          var pdfBlob = htmlToPdfBlob_(pdfHtml, filename);
+          okPdf = sendTelegramDocument_(botToken, chatId, pdfBlob, caption);
+        } catch (pdfErr) {
+          okPdf = false;
+        }
+        if (okPdf) {
+          sent++;
+        } else if (fallback && sendTelegramMessage_(botToken, chatId, fallback)) {
+          sent++;
+        }
+        continue;
+      }
       var text = String((item && item.text) || '').trim();
-      if (!chatId || !text) continue;
+      if (!text) continue;
       if (sendTelegramMessage_(botToken, chatId, text)) sent++;
     }
 
@@ -158,7 +184,16 @@ function processScheduledDigests_(opts) {
       var planFlag = 'digest_' + vnNow.weekKey + '_plan_' + uid;
       if (forceMode || !props.getProperty(planFlag)) {
         var planText = buildWeeklyPlanText_(user, linkedMember, prefs, vnNow, weeklyPlans, tasks, clients, clientMap);
-        if (sendTelegramMessage_(botToken, chatId, planText) && !forceMode) {
+        var planPdfHtml = buildWeeklyPlanPdfHtml_(user, linkedMember, prefs, vnNow, weeklyPlans, tasks, clients, clientMap);
+        var sentPlan = false;
+        try {
+          var planBlob = htmlToPdfBlob_(planPdfHtml, 'Ke-hoach-tuan-' + vnNow.weekKey + '.pdf');
+          sentPlan = sendTelegramDocument_(botToken, chatId, planBlob, planText);
+        } catch (e1) {
+          sentPlan = false;
+        }
+        if (!sentPlan) sentPlan = sendTelegramMessage_(botToken, chatId, planText);
+        if (sentPlan && !forceMode) {
           props.setProperty(planFlag, vnNow.todayStr);
         }
       }
@@ -172,7 +207,16 @@ function processScheduledDigests_(opts) {
       var reportFlag = 'digest_' + vnNow.weekKey + '_report_' + uid;
       if (forceMode || !props.getProperty(reportFlag)) {
         var reportText = buildWeeklyReportText_(user, linkedMember, prefs, vnNow, tasks, clients, clientMap, members);
-        if (sendTelegramMessage_(botToken, chatId, reportText) && !forceMode) {
+        var reportPdfHtml = buildWeeklyReportPdfHtml_(user, linkedMember, prefs, vnNow, tasks, clients, clientMap, members);
+        var sentReport = false;
+        try {
+          var reportBlob = htmlToPdfBlob_(reportPdfHtml, 'Bao-cao-tuan-' + vnNow.weekKey + '.pdf');
+          sentReport = sendTelegramDocument_(botToken, chatId, reportBlob, reportText);
+        } catch (e2) {
+          sentReport = false;
+        }
+        if (!sentReport) sentReport = sendTelegramMessage_(botToken, chatId, reportText);
+        if (sentReport && !forceMode) {
           props.setProperty(reportFlag, vnNow.todayStr);
         }
       }
@@ -312,6 +356,182 @@ function filterTasksForUser_(user, memberId, tasks, clientMap) {
   return out;
 }
 
+function buildWeeklyPlanPdfHtml_(user, member, prefs, vnNow, weeklyPlans, tasks, clients, clientMap) {
+  var userEmail = String(user.email || '').toLowerCase();
+  var memberId = member ? member.__id : '';
+  var generalPlan = null;
+  var personalPlan = null;
+  for (var i = 0; i < weeklyPlans.length; i++) {
+    var p = weeklyPlans[i];
+    if (p.weekKey !== vnNow.weekKey) continue;
+    if (p.scope === 'general') generalPlan = p;
+    if (p.scope === 'member' && ((memberId && p.memberId === memberId) || String(p.ownerEmail || '').toLowerCase() === userEmail)) {
+      personalPlan = p;
+    }
+  }
+  var scopedTasks = filterTasksForUser_(user, memberId, tasks, clientMap);
+  var rows = [];
+  for (var t = 0; t < scopedTasks.length; t++) {
+    var tk = scopedTasks[t];
+    if (tk.status === 'Hoàn thành' || tk.status === 'Không áp dụng') continue;
+    var isOv = Boolean(tk.dueDate && tk.dueDate < vnNow.todayStr);
+    var isWk = Boolean(tk.dueDate && tk.dueDate >= vnNow.weekStart && tk.dueDate <= vnNow.weekEnd);
+    if (!isOv && !isWk && tk.status !== 'Đang thực hiện') continue;
+    rows.push({ task: tk, overdue: isOv });
+  }
+  rows.sort(function (a, b) {
+    return String(a.task.dueDate || '9999').localeCompare(String(b.task.dueDate || '9999'));
+  });
+
+  var blocks = '';
+  if (generalPlan && (generalPlan.focus || generalPlan.goals)) {
+    blocks += '<div style="margin-top:12px;border:1px solid #cbd5e1;border-left:4px solid #1d4ed8;background:#eff6ff;padding:10px 12px;border-radius:6px;">' +
+      '<div style="font-size:11px;font-weight:700;color:#1d4ed8;">CHỈ ĐẠO CHUNG TUẦN NÀY</div>' +
+      (generalPlan.focus ? '<div style="margin-top:4px;font-size:11.5px;"><b>Trọng tâm:</b> ' + esc_(generalPlan.focus) + '</div>' : '') +
+      (generalPlan.goals ? '<div style="margin-top:4px;font-size:11.5px;"><b>Mục tiêu:</b> ' + esc_(generalPlan.goals) + '</div>' : '') +
+      '</div>';
+  }
+  if (personalPlan && (personalPlan.focus || personalPlan.goals || personalPlan.blockers)) {
+    blocks += '<div style="margin-top:10px;border:1px solid #cbd5e1;border-left:4px solid #334155;background:#f8fafc;padding:10px 12px;border-radius:6px;">' +
+      '<div style="font-size:11px;font-weight:700;color:#334155;">KẾ HOẠCH CÁ NHÂN</div>' +
+      (personalPlan.focus ? '<div style="margin-top:4px;font-size:11.5px;"><b>Trọng tâm:</b> ' + esc_(personalPlan.focus) + '</div>' : '') +
+      (personalPlan.goals ? '<div style="margin-top:4px;font-size:11.5px;"><b>Mục tiêu:</b> ' + esc_(personalPlan.goals) + '</div>' : '') +
+      (personalPlan.blockers ? '<div style="margin-top:4px;font-size:11.5px;"><b>Lưu ý/Vướng mắc:</b> ' + esc_(personalPlan.blockers) + '</div>' : '') +
+      '</div>';
+  }
+
+  var trs = '';
+  var limit = Math.min(rows.length, 35);
+  for (var j = 0; j < limit; j++) {
+    var r = rows[j];
+    var cName = clientMap[r.task.clientId] ? clientMap[r.task.clientId].name : 'DN';
+    trs += '<tr style="background:' + (j % 2 === 1 ? '#f8fafc' : '#ffffff') + ';">' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;">' + esc_(cName) + '</td>' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;">B' + esc_(r.task.stepOrder) + '. ' + esc_(r.task.title) + '</td>' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;text-align:center;' + (r.overdue ? 'color:#dc2626;font-weight:700;' : '') + '">' + esc_(fmtVN_(r.task.dueDate)) + (r.overdue ? ' (!)' : '') + '</td>' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;">' + esc_(r.task.status) + '</td>' +
+      '</tr>';
+  }
+  if (!trs) {
+    trs = '<tr><td colspan="4" style="padding:12px;text-align:center;color:#64748b;font-size:11px;">Không có đầu việc ưu tiên nào trong tuần này.</td></tr>';
+  }
+
+  return '<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"/><style>@page{size:A4;margin:13mm 12mm;}body{font-family:"DejaVu Sans","Liberation Sans",Arial,sans-serif;color:#0f172a;margin:0;}</style></head><body>' +
+    '<div style="background:#0f172a;color:#fff;padding:14px 16px;border-radius:6px;">' +
+    '<div style="font-size:10px;color:#93c5fd;font-weight:700;">OWEN Ltd. · KẾ HOẠCH TUẦN TỰ ĐỘNG</div>' +
+    '<div style="font-size:17px;font-weight:700;margin-top:3px;">KẾ HOẠCH TUẦN ' + esc_(vnNow.weekKey) + '</div>' +
+    '<div style="font-size:11.5px;color:#e2e8f0;margin-top:3px;">' + esc_(user.name || userEmail) + ' (' + esc_(vnNow.weekRangeLabel) + ')</div>' +
+    '</div>' +
+    blocks +
+    '<div style="margin-top:14px;font-size:12.5px;font-weight:700;">Danh sách công việc ưu tiên (' + rows.length + ')</div>' +
+    '<table style="width:100%;border-collapse:collapse;border:1px solid #cbd5e1;margin-top:6px;">' +
+    '<thead><tr style="background:#f1f5f9;">' +
+    '<th style="padding:7px 8px;text-align:left;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Doanh nghiệp</th>' +
+    '<th style="padding:7px 8px;text-align:left;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Đầu việc</th>' +
+    '<th style="padding:7px 8px;text-align:center;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Hạn chót</th>' +
+    '<th style="padding:7px 8px;text-align:left;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Trạng thái</th>' +
+    '</tr></thead><tbody>' + trs + '</tbody></table>' +
+    '</body></html>';
+}
+
+function buildWeeklyReportPdfHtml_(user, member, prefs, vnNow, tasks, clients, clientMap, members) {
+  var memberId = member ? member.__id : '';
+  var scopedTasks = filterTasksForUser_(user, memberId, tasks, clientMap);
+  var doneInWeek = 0;
+  var dueOpen = 0;
+  var overdue = 0;
+  var waiting = 0;
+  var highlightRows = [];
+  for (var t = 0; t < scopedTasks.length; t++) {
+    var tk = scopedTasks[t];
+    if (tk.status === 'Không áp dụng') continue;
+    if (tk.status === 'Hoàn thành') {
+      if (tk.completedAt && tk.completedAt >= vnNow.weekStart && tk.completedAt <= vnNow.weekEnd) {
+        doneInWeek++;
+        highlightRows.push(tk);
+      }
+      continue;
+    }
+    if (tk.status === 'Chờ khách' || tk.waitingCustomer) waiting++;
+    if (tk.dueDate && tk.dueDate < vnNow.todayStr) {
+      overdue++;
+      highlightRows.push(tk);
+    } else if (tk.dueDate && tk.dueDate >= vnNow.weekStart && tk.dueDate <= vnNow.weekEnd) {
+      dueOpen++;
+    }
+  }
+
+  var trs = '';
+  var maxRows = Math.min(highlightRows.length, 32);
+  for (var i = 0; i < maxRows; i++) {
+    var r = highlightRows[i];
+    var cName = clientMap[r.clientId] ? clientMap[r.clientId].name : 'DN';
+    trs += '<tr style="background:' + (i % 2 === 1 ? '#f8fafc' : '#ffffff') + ';">' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;">' + esc_(cName) + '</td>' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;">B' + esc_(r.stepOrder) + '. ' + esc_(r.title) + '</td>' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;text-align:center;">' + esc_(fmtVN_(r.dueDate)) + '</td>' +
+      '<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;">' + esc_(r.status) + '</td>' +
+      '</tr>';
+  }
+  if (!trs) {
+    trs = '<tr><td colspan="4" style="padding:12px;text-align:center;color:#64748b;font-size:11px;">Chưa có phát sinh hoàn thành hoặc quá hạn trong tuần.</td></tr>';
+  }
+
+  var firmRows = '';
+  if (user.role === 'admin' && prefs.includeFirmSummary) {
+    var memberMap = {};
+    for (var m = 0; m < members.length; m++) memberMap[members[m].__id] = members[m].name;
+    var overdueByMember = {};
+    for (var k = 0; k < tasks.length; k++) {
+      var allTk = tasks[k];
+      if (allTk.status === 'Hoàn thành' || allTk.status === 'Không áp dụng') continue;
+      if (allTk.dueDate && allTk.dueDate < vnNow.todayStr) {
+        var nm = memberMap[allTk.assigneeId] || 'Chưa phân công';
+        overdueByMember[nm] = (overdueByMember[nm] || 0) + 1;
+      }
+    }
+    var keys = Object.keys(overdueByMember);
+    if (keys.length > 0) {
+      firmRows = '<div style="margin-top:12px;border:1px solid #cbd5e1;padding:10px 12px;border-radius:6px;background:#fffbeb;">' +
+        '<div style="font-size:11px;font-weight:700;color:#b45309;">QUÁ HẠN TOÀN CÔNG TY</div>';
+      for (var z = 0; z < keys.length; z++) {
+        firmRows += '<div style="font-size:11px;margin-top:3px;">• ' + esc_(keys[z]) + ': <b>' + overdueByMember[keys[z]] + '</b> việc quá hạn</div>';
+      }
+      firmRows += '</div>';
+    }
+  }
+
+  return '<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"/><style>@page{size:A4;margin:13mm 12mm;}body{font-family:"DejaVu Sans","Liberation Sans",Arial,sans-serif;color:#0f172a;margin:0;}</style></head><body>' +
+    '<div style="background:#0f172a;color:#fff;padding:14px 16px;border-radius:6px;">' +
+    '<div style="font-size:10px;color:#93c5fd;font-weight:700;">OWEN Ltd. · BÁO CÁO TỔNG KẾT TUẦN</div>' +
+    '<div style="font-size:17px;font-weight:700;margin-top:3px;">BÁO CÁO TUẦN ' + esc_(vnNow.weekKey) + '</div>' +
+    '<div style="font-size:11.5px;color:#e2e8f0;margin-top:3px;">' + esc_(user.name || user.email) + ' (' + esc_(vnNow.weekRangeLabel) + ')</div>' +
+    '</div>' +
+    '<table style="width:100%;border-collapse:collapse;margin-top:12px;"><tr>' +
+    '<td style="width:25%;padding:10px;border:1px solid #e2e8f0;background:#f8fafc;"><div style="font-size:10px;color:#64748b;">HOÀN THÀNH TUẦN</div><div style="font-size:16px;font-weight:700;margin-top:3px;">' + doneInWeek + '</div></td>' +
+    '<td style="width:25%;padding:10px;border:1px solid #e2e8f0;background:#f8fafc;"><div style="font-size:10px;color:#64748b;">HẠN TUẦN CHƯA XONG</div><div style="font-size:16px;font-weight:700;margin-top:3px;">' + dueOpen + '</div></td>' +
+    '<td style="width:25%;padding:10px;border:1px solid #e2e8f0;background:#f8fafc;"><div style="font-size:10px;color:#64748b;">ĐANG QUÁ HẠN</div><div style="font-size:16px;font-weight:700;color:#dc2626;margin-top:3px;">' + overdue + '</div></td>' +
+    '<td style="width:25%;padding:10px;border:1px solid #e2e8f0;background:#f8fafc;"><div style="font-size:10px;color:#64748b;">CHỜ KHÁCH HÀNG</div><div style="font-size:16px;font-weight:700;color:#b45309;margin-top:3px;">' + waiting + '</div></td>' +
+    '</tr></table>' +
+    firmRows +
+    '<div style="margin-top:14px;font-size:12.5px;font-weight:700;">Chi tiết việc hoàn thành trong tuần &amp; việc quá hạn</div>' +
+    '<table style="width:100%;border-collapse:collapse;border:1px solid #cbd5e1;margin-top:6px;">' +
+    '<thead><tr style="background:#f1f5f9;">' +
+    '<th style="padding:7px 8px;text-align:left;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Doanh nghiệp</th>' +
+    '<th style="padding:7px 8px;text-align:left;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Đầu việc</th>' +
+    '<th style="padding:7px 8px;text-align:center;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Hạn chót</th>' +
+    '<th style="padding:7px 8px;text-align:left;font-size:10.5px;border-bottom:1.5px solid #cbd5e1;">Trạng thái</th>' +
+    '</tr></thead><tbody>' + trs + '</tbody></table>' +
+    '</body></html>';
+}
+
+function htmlToPdfBlob_(html, filename) {
+  var htmlBlob = Utilities.newBlob(String(html || ''), 'text/html', 'report.html');
+  var pdfBlob = htmlBlob.getAs('application/pdf');
+  pdfBlob.setName(filename || 'ke-hoach-tuan.pdf');
+  return pdfBlob;
+}
+
 function sendTelegramMessage_(botToken, chatId, text) {
   var url = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendMessage';
   var res = UrlFetchApp.fetch(url, {
@@ -324,6 +544,29 @@ function sendTelegramMessage_(botToken, chatId, text) {
       parse_mode: 'HTML',
       disable_web_page_preview: true,
     }),
+  });
+  return res.getResponseCode() >= 200 && res.getResponseCode() < 300;
+}
+
+function sendTelegramDocument_(botToken, chatId, pdfBlob, caption) {
+  var url = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendDocument';
+  var form = {
+    chat_id: String(chatId),
+    document: pdfBlob,
+  };
+  if (caption) {
+    var cleanCap = String(caption);
+    if (cleanCap.length > 1020) {
+      form.caption = cleanCap.replace(/<[^>]*>/g, '').slice(0, 1020);
+    } else {
+      form.caption = cleanCap;
+      form.parse_mode = 'HTML';
+    }
+  }
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    muteHttpExceptions: true,
+    payload: form,
   });
   return res.getResponseCode() >= 200 && res.getResponseCode() < 300;
 }
@@ -493,7 +736,12 @@ function jsonOut(obj) {
 
 export interface TelegramMessagePayload {
   chatId: string;
-  text: string;
+  text?: string;
+  type?: 'text' | 'pdf';
+  pdfHtml?: string;
+  filename?: string;
+  caption?: string;
+  fallbackText?: string;
 }
 
 function escapeHtml(value: unknown): string {
@@ -525,8 +773,9 @@ export async function postToTelegramRelay(
   const cleanUrl = webhookUrl.trim();
   if (!/^https:\/\/[^\s]+$/i.test(cleanUrl) || messages.length === 0) return;
 
+  const hasPdf = messages.some((m) => m.type === 'pdf' || Boolean(m.pdfHtml));
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 9000);
+  const timer = window.setTimeout(() => controller.abort(), hasPdf ? 20000 : 9000);
   try {
     await fetch(cleanUrl, {
       method: 'POST',
@@ -543,6 +792,47 @@ export async function postToTelegramRelay(
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+export async function sendWeeklyPlanPdfToTelegram(params: {
+  settings: TelegramSettings;
+  targetChatIds: string[];
+  pdfHtml: string;
+  filename: string;
+  caption: string;
+  fallbackText?: string;
+}): Promise<{ sentTargets: number }> {
+  const cleanUrl = params.settings.webhookUrl.trim();
+  if (!params.settings.enabled || !/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+    throw new Error(
+      'Chưa bật hoặc chưa cấu hình Webhook Telegram hợp lệ trong mục Tài khoản.'
+    );
+  }
+  const validTargets = Array.from(
+    new Set(
+      params.targetChatIds
+        .map((id) => id.trim())
+        .filter((id) => /^-?\d{1,38}$/.test(id))
+    )
+  );
+  if (validTargets.length === 0) {
+    throw new Error('Không tìm thấy Telegram Chat ID hợp lệ để gửi file PDF.');
+  }
+
+  await postToTelegramRelay(
+    cleanUrl,
+    params.settings.webhookSecret || '',
+    validTargets.map((chatId) => ({
+      chatId,
+      type: 'pdf',
+      pdfHtml: params.pdfHtml,
+      filename: params.filename,
+      caption: params.caption,
+      fallbackText: params.fallbackText || params.caption,
+    }))
+  );
+
+  return { sentTargets: validTargets.length };
 }
 
 export async function sendTelegramTest(
@@ -726,8 +1016,58 @@ export async function sendPersonalWeeklyDigestNow(params: {
     ]);
   }
 
+  let pdfHtml = '';
+  let filename = `Ke-hoach-tuan-${params.weekKey}.pdf`;
+
+  if (params.kind === 'plan') {
+    const docData = buildPersonalPlanPdfDoc({
+      weekKey: params.weekKey,
+      periodKey: params.todayStr.slice(0, 7),
+      memberName: params.actor.name,
+      memberPosition: myMember?.position,
+      memberEmail: params.actor.email,
+      generalPlan: params.plans.find(
+        (p) => p.scope === 'general' && p.weekKey === params.weekKey
+      ),
+      personalPlan: params.plans.find(
+        (p) =>
+          p.scope === 'member' &&
+          p.weekKey === params.weekKey &&
+          ((myMember && p.memberId === myMember.id) ||
+            p.ownerEmail.toLowerCase() === params.actor.email.toLowerCase())
+      ),
+      clients: params.clients,
+      tasks: scopedTasks,
+    });
+    pdfHtml = buildWeeklyPlanPdfHtml(docData);
+    filename = `Ke-hoach-${slugifyFilenamePart(params.actor.name)}-${params.weekKey}.pdf`;
+  } else {
+    const reportDoc = buildPersonalPlanPdfDoc({
+      weekKey: params.weekKey,
+      periodKey: params.todayStr.slice(0, 7),
+      memberName: params.actor.name,
+      memberPosition: myMember?.position,
+      memberEmail: params.actor.email,
+      generalPlan: null,
+      personalPlan: null,
+      clients: params.clients,
+      tasks: scopedTasks,
+    });
+    reportDoc.docTitle = `BÁO CÁO TUẦN — ${params.weekKey}`;
+    reportDoc.badgeText = `OWEN Ltd. · Báo cáo tổng kết (${params.actor.email})`;
+    pdfHtml = buildWeeklyPlanPdfHtml(reportDoc);
+    filename = `Bao-cao-${slugifyFilenamePart(params.actor.name)}-${params.weekKey}.pdf`;
+  }
+
   await postToTelegramRelay(cleanUrl, params.settings.webhookSecret || '', [
-    { chatId: cleanChatId, text },
+    {
+      chatId: cleanChatId,
+      type: 'pdf',
+      pdfHtml,
+      filename,
+      caption: text,
+      fallbackText: text,
+    },
   ]);
 }
 

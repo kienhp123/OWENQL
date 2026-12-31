@@ -6,9 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileDown,
   Flag,
   Landmark,
   Save,
+  Send,
   Table2,
   Users,
 } from 'lucide-react';
@@ -22,6 +24,7 @@ import {
   NavSection,
   TaskStatus,
   TaxRecord,
+  TelegramSettings,
   WeeklyPlan,
   WeeklyPlanScope,
 } from '../types';
@@ -44,6 +47,16 @@ import {
   TASK_STATUS_STYLE,
   TASK_STATUSES,
 } from '../utils/accounting';
+import {
+  buildGeneralPlanPdfDoc,
+  buildWeeklyPlanPdfHtml,
+  downloadWeeklyPlanPdf,
+} from '../services/pdfPlanService';
+import {
+  formatHtml,
+  parseAdminChatIds,
+  sendWeeklyPlanPdfToTelegram,
+} from '../services/telegramService';
 import { PeriodSelector } from './PeriodSelector';
 
 interface GeneralPlanViewProps {
@@ -71,6 +84,8 @@ interface GeneralPlanViewProps {
   onQuickStatusChange: (task: AccountingTask, status: TaskStatus) => void;
   onEditTask: (task: AccountingTask) => void;
   onNavigate: (section: NavSection, clientId?: string | null) => void;
+  telegramSettings?: TelegramSettings;
+  onNotify?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
 function getWeekBounds(weekKey: string): { startStr: string; endStr: string } {
@@ -99,6 +114,8 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
   onQuickStatusChange,
   onEditTask,
   onNavigate,
+  telegramSettings,
+  onNotify,
 }) => {
   const today = getTodayStr();
   const { startStr: weekStart, endStr: weekEnd } = useMemo(
@@ -116,6 +133,8 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
   const [blockers, setBlockers] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [sendingPdfTg, setSendingPdfTg] = useState(false);
 
   const generalPlan = useMemo(
     () => plans.find((p) => p.scope === 'general' && p.weekKey === weekKey),
@@ -350,6 +369,91 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
     );
   };
 
+  const buildCurrentPdfDoc = () =>
+    buildGeneralPlanPdfDoc({
+      weekKey,
+      periodKey,
+      generalPlan: {
+        id: generalPlan?.id || 'draft',
+        scope: 'general',
+        weekKey,
+        memberId: '',
+        ownerEmail: '',
+        focus,
+        goals,
+        blockers,
+        updatedBy: currentUser.uid,
+        updatedByName: currentUser.name,
+        createdAt: '',
+        updatedAt: '',
+      },
+      clients,
+      members,
+      tasks,
+      workloadRows,
+      totalTaxRemaining,
+      unpaidTaxCount: unpaidTaxes.length,
+    });
+
+  const handleExportPdf = () => {
+    setExportingPdf(true);
+    try {
+      const docData = buildCurrentPdfDoc();
+      downloadWeeklyPlanPdf(docData, `Ke-hoach-tuan-chung-${weekKey}.pdf`);
+      onNotify?.(`Đã tải file PDF kế hoạch tuần ${weekKey}.`);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất file PDF.',
+        'err'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const canSendPdfTelegram = Boolean(
+    telegramSettings?.enabled &&
+      /^https:\/\/[^\s]+$/i.test(telegramSettings.webhookUrl.trim())
+  );
+
+  const handleSendPdfTelegram = async () => {
+    if (!telegramSettings) return;
+    const targets = parseAdminChatIds(telegramSettings.adminChatIds);
+    if (targets.length === 0) {
+      onNotify?.(
+        'Chưa có Telegram Chat ID Admin trong mục Tài khoản.',
+        'err'
+      );
+      return;
+    }
+    setSendingPdfTg(true);
+    try {
+      const docData = buildCurrentPdfDoc();
+      const pdfHtml = buildWeeklyPlanPdfHtml(docData);
+      const caption = [
+        `📄 <b>[KẾ HOẠCH TUẦN CHUNG ${formatHtml(weekKey)}]</b>`,
+        `• Thời gian: ${formatHtml(formatWeekRange(weekKey))}`,
+        `• Tiến độ tuần: <b>${weekDone}/${weekTasks.length}</b> (${weekPct}%) · Quá hạn: <b>${overdueCount}</b>`,
+        `• Người gửi: ${formatHtml(currentUser.name)}`,
+      ].join('\n');
+      const { sentTargets } = await sendWeeklyPlanPdfToTelegram({
+        settings: telegramSettings,
+        targetChatIds: targets,
+        pdfHtml,
+        filename: `Ke-hoach-tuan-chung-${weekKey}.pdf`,
+        caption,
+      });
+      onNotify?.(`Đã gửi file PDF kế hoạch tuần tới ${sentTargets} Telegram Admin!`);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Gửi PDF qua Telegram thất bại.',
+        'err'
+      );
+    } finally {
+      setSendingPdfTg(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -404,6 +508,26 @@ export const GeneralPlanView: React.FC<GeneralPlanViewProps> = ({
             <Download className="h-3.5 w-3.5" />
             Xuất CSV
           </button>
+          <button
+            type="button"
+            disabled={exportingPdf}
+            onClick={handleExportPdf}
+            className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+          >
+            <FileDown className="h-3.5 w-3.5 text-red-600" />
+            {exportingPdf ? 'Đang tạo PDF...' : 'Xuất PDF'}
+          </button>
+          {canSendPdfTelegram && (
+            <button
+              type="button"
+              disabled={sendingPdfTg}
+              onClick={handleSendPdfTelegram}
+              className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {sendingPdfTg ? 'Đang gửi...' : 'Gửi PDF Telegram'}
+            </button>
+          )}
         </div>
       </div>
 

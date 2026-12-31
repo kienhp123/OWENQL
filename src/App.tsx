@@ -921,6 +921,8 @@ function AppShell() {
               onQuickStatusChange={handleQuickStatusChange}
               onEditTask={(t) => setTaskModal({ open: true, editing: t })}
               onNavigate={handleNavigate}
+              telegramSettings={telegramSettings}
+              onNotify={showToast}
             />
           )}
 
@@ -954,6 +956,9 @@ function AppShell() {
                 setTaxModal({ open: true, editing: existing || null, clientId })
               }
               onOpenPersonalSettings={() => setPersonalSettingsOpen(true)}
+              telegramSettings={telegramSettings}
+              personalChatId={personalPrefs.telegramChatId}
+              onNotify={showToast}
             />
           )}
 

@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  FileDown,
   Flag,
   Landmark,
   Megaphone,
@@ -21,6 +22,7 @@ import {
   TaskStatus,
   TaskTemplate,
   TaxRecord,
+  TelegramSettings,
   WeeklyPlan,
   WeeklyPlanScope,
 } from '../types';
@@ -44,6 +46,16 @@ import {
   TASK_STATUS_STYLE,
   TASK_STATUSES,
 } from '../utils/accounting';
+import {
+  buildPersonalPlanPdfDoc,
+  buildWeeklyPlanPdfHtml,
+  downloadWeeklyPlanPdf,
+  slugifyFilenamePart,
+} from '../services/pdfPlanService';
+import {
+  formatHtml,
+  sendWeeklyPlanPdfToTelegram,
+} from '../services/telegramService';
 import { PeriodSelector } from './PeriodSelector';
 
 interface PersonalPlanViewProps {
@@ -73,6 +85,9 @@ interface PersonalPlanViewProps {
   onSelectClient: (clientId: string) => void;
   onAddOrEditTax: (clientId: string, existing?: TaxRecord) => void;
   onOpenPersonalSettings?: () => void;
+  telegramSettings?: TelegramSettings;
+  personalChatId?: string;
+  onNotify?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
 const KANBAN_SHORT: Record<TaskStatus, string> = {
@@ -139,6 +154,9 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
   onSelectClient,
   onAddOrEditTax,
   onOpenPersonalSettings,
+  telegramSettings,
+  personalChatId,
+  onNotify,
 }) => {
   const myMember = useMemo(
     () =>
@@ -208,6 +226,8 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
   const [blockers, setBlockers] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [sendingPdfTg, setSendingPdfTg] = useState(false);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const [mobileKanbanTab, setMobileKanbanTab] = useState<TaskStatus>('Đang thực hiện');
@@ -478,6 +498,105 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
       setSavedNotice(true);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const buildCurrentPersonalPdfDoc = () =>
+    buildPersonalPlanPdfDoc({
+      weekKey,
+      periodKey,
+      memberName: activeMember?.name || currentUser.name,
+      memberPosition: activeMember?.position,
+      memberEmail: effectiveOwnerEmail,
+      generalPlan: managerPlan,
+      personalPlan: {
+        id: currentPlan?.id || 'draft',
+        scope: 'member',
+        weekKey,
+        memberId: activeMember?.id || 'self',
+        ownerEmail: effectiveOwnerEmail,
+        focus,
+        goals,
+        blockers,
+        updatedBy: currentUser.uid,
+        updatedByName: currentUser.name,
+        createdAt: '',
+        updatedAt: '',
+      },
+      clients: myClients,
+      tasks: myTasks,
+    });
+
+  const handleExportPdf = () => {
+    setExportingPdf(true);
+    try {
+      const targetName = activeMember?.name || currentUser.name;
+      const docData = buildCurrentPersonalPdfDoc();
+      downloadWeeklyPlanPdf(
+        docData,
+        `Ke-hoach-${slugifyFilenamePart(targetName)}-${weekKey}.pdf`
+      );
+      onNotify?.(`Đã tải file PDF kế hoạch tuần ${weekKey}.`);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất file PDF.',
+        'err'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const canSendPdfTelegram = Boolean(
+    telegramSettings?.enabled &&
+      /^https:\/\/[^\s]+$/i.test(telegramSettings.webhookUrl.trim())
+  );
+
+  const handleSendPdfTelegram = async () => {
+    if (!telegramSettings) return;
+    const isViewingSelf =
+      effectiveOwnerEmail.toLowerCase() === currentUser.email.toLowerCase();
+    const targetChatId = (
+      (isViewingSelf ? personalChatId : '') ||
+      activeMember?.telegramChatId ||
+      personalChatId ||
+      ''
+    ).trim();
+
+    if (!/^-?\d{1,38}$/.test(targetChatId)) {
+      onNotify?.(
+        'Nhân sự này chưa có Telegram Chat ID. Hãy nhập tại nút "Lịch gửi Telegram" hoặc mục Nhân sự.',
+        'err'
+      );
+      return;
+    }
+
+    setSendingPdfTg(true);
+    try {
+      const targetName = activeMember?.name || currentUser.name;
+      const docData = buildCurrentPersonalPdfDoc();
+      const pdfHtml = buildWeeklyPlanPdfHtml(docData);
+      const caption = [
+        `📄 <b>[KẾ HOẠCH TUẦN ${formatHtml(weekKey)}]</b>`,
+        `• Nhân sự: <b>${formatHtml(targetName)}</b> (${formatHtml(formatWeekRange(weekKey))})`,
+        `• Quá hạn: <b>${overdueTasks.length}</b> · Hạn tuần: <b>${weekDueTasks.length}</b>`,
+      ].join('\n');
+
+      await sendWeeklyPlanPdfToTelegram({
+        settings: telegramSettings,
+        targetChatIds: [targetChatId],
+        pdfHtml,
+        filename: `Ke-hoach-${slugifyFilenamePart(targetName)}-${weekKey}.pdf`,
+        caption,
+      });
+      onNotify?.(`Đã gửi file PDF kế hoạch tuần cho ${targetName} qua Telegram!`);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Gửi PDF qua Telegram thất bại.',
+        'err'
+      );
+    } finally {
+      setSendingPdfTg(false);
     }
   };
 
@@ -806,6 +925,26 @@ export const PersonalPlanView: React.FC<PersonalPlanViewProps> = ({
               className="h-10 sm:h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
               Tuần này
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={exportingPdf}
+            onClick={handleExportPdf}
+            className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+          >
+            <FileDown className="h-3.5 w-3.5 text-red-600" />
+            {exportingPdf ? 'Đang tạo PDF...' : 'Xuất PDF'}
+          </button>
+          {canSendPdfTelegram && (
+            <button
+              type="button"
+              disabled={sendingPdfTg}
+              onClick={handleSendPdfTelegram}
+              className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {sendingPdfTg ? 'Đang gửi...' : 'Gửi PDF Telegram'}
             </button>
           )}
           {canEditTasks && onOpenPersonalSettings && (
